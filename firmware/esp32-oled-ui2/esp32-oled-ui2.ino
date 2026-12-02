@@ -3145,45 +3145,35 @@ void renderScreen() {
       break;
 
     case STATE_CONFIRM_DELETE:
-      display.drawRect(0, 0, 128, 64, SSD1306_WHITE);
-      display.setCursor(4, 5);
-      display.println("! CONFIRMAR BORRADO !");
-      display.drawLine(4, 15, 124, 15, SSD1306_WHITE);
-
-      display.setCursor(10, 18);
+      oledHeaderBar("CONFIRMAR BORRADO");
+      display.setCursor(10, 15);
       display.println("Deseas eliminarla?");
 
       if (!deleteSelectionIsYes) {
-        display.fillRoundRect(16, 29, 44, 18, 3, SSD1306_WHITE);
+        display.fillRoundRect(16, 27, 44, 20, 3, SSD1306_WHITE);
         display.setTextColor(SSD1306_BLACK);
         display.setTextSize(2);
-        display.setCursor(28, 31);
+        display.setCursor(28, 30);
         display.print("NO");
 
-        display.drawRoundRect(68, 29, 44, 18, 3, SSD1306_WHITE);
+        display.drawRoundRect(68, 27, 44, 20, 3, SSD1306_WHITE);
         display.setTextColor(SSD1306_WHITE);
-        display.setCursor(80, 31);
+        display.setCursor(80, 30);
         display.print("SI");
       } else {
-        display.drawRoundRect(16, 29, 44, 18, 3, SSD1306_WHITE);
+        display.drawRoundRect(16, 27, 44, 20, 3, SSD1306_WHITE);
         display.setTextColor(SSD1306_WHITE);
         display.setTextSize(2);
-        display.setCursor(28, 31);
+        display.setCursor(28, 30);
         display.print("NO");
 
-        display.fillRoundRect(68, 29, 44, 18, 3, SSD1306_WHITE);
+        display.fillRoundRect(68, 27, 44, 20, 3, SSD1306_WHITE);
         display.setTextColor(SSD1306_BLACK);
         display.setTextSize(2);
-        display.setCursor(80, 31);
+        display.setCursor(80, 30);
         display.print("SI");
       }
-      display.setTextSize(1);
-      display.setTextColor(SSD1306_WHITE);
-
-      display.setCursor(10, 52);
-      display.print("Click: Sel");
-      display.setCursor(76, 52);
-      display.print("Mant: OK");
+      oledFooterBar("Clic:Cambiar", "Mant:OK");
       break;
 
     case STATE_PSBT_REVIEW: {
