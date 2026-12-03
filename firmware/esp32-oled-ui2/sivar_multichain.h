@@ -773,7 +773,7 @@ static bool parseEvmEip1559Unsigned(const uint8_t* raw, size_t rawLen,
 struct ParsedSolTx {
   bool valid;
   bool isSplToken;
-  char assetSymbol[12]; // "SOL", "USDC", "USDT"
+  char assetSymbol[16]; // "SOL", "USDC", "USDT", "SIVAR", o "Ab3x..9zQp"
   char amountStr[32];
   char destAddr[48];    // Base58
   uint8_t destAtaRaw[32];
@@ -891,8 +891,9 @@ static bool parseSolanaMessage(const uint8_t* msg, size_t len, ParsedSolTx& out)
   static const char* PROG_TOKEN    = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
   static const char* PROG_ATA      = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
   static const char* PROG_BUDGET   = "ComputeBudget111111111111111111111111111111";
-  static const char* MINT_USDC_SOL = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-  static const char* MINT_USDT_SOL = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+  static const char* MINT_USDC_SOL  = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  static const char* MINT_USDT_SOL  = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+  static const char* MINT_SIVAR_SOL = "GQBAVqWNNWFx2QSKR33GC6DkjuphEApEGt7BHKugSNj5";
 
   bool foundTransfer = false;
 
@@ -943,7 +944,12 @@ static bool parseSolanaMessage(const uint8_t* msg, size_t len, ParsedSolTx& out)
         encodeBase58(keys + (size_t)mintIdx * 32, 32, mintB58, sizeof(mintB58));
         if (strcmp(mintB58, MINT_USDC_SOL) == 0) strncpy(out.assetSymbol, "USDC", sizeof(out.assetSymbol) - 1);
         else if (strcmp(mintB58, MINT_USDT_SOL) == 0) strncpy(out.assetSymbol, "USDT", sizeof(out.assetSymbol) - 1);
-        else strncpy(out.assetSymbol, "SPL?", sizeof(out.assetSymbol) - 1);
+        else if (strcmp(mintB58, MINT_SIVAR_SOL) == 0) strncpy(out.assetSymbol, "SIVAR", sizeof(out.assetSymbol) - 1);
+        else {
+          size_t mLen = strlen(mintB58);
+          if (mLen >= 10) snprintf(out.assetSymbol, sizeof(out.assetSymbol), "%.4s..%.4s", mintB58, mintB58 + mLen - 4);
+          else strncpy(out.assetSymbol, "SPL", sizeof(out.assetSymbol) - 1);
+        }
 
         uint64_t amt = readU64LE(idata + 1);
         uint8_t dec = idata[9];
