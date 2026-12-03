@@ -604,7 +604,7 @@ struct ParsedEvmTx {
   bool valid;
   uint64_t chainId;
   char chainName[12];
-  char assetSymbol[12];
+  char assetSymbol[16];
   char amountStr[32];
   char destAddr[44];
   char maxFeeStr[24];
@@ -754,9 +754,9 @@ static bool parseEvmEip1559Unsigned(const uint8_t* raw, size_t rawLen,
       strncpy(out.assetSymbol, found->symbol, sizeof(out.assetSymbol) - 1);
       formatBigUintDecimal(dataPtr + 36, 32, found->decimals, out.amountStr, sizeof(out.amountStr));
     } else {
-      // Contrato ERC-20 no listado: mostrar "ERC20?" para transparencia
-      strncpy(out.assetSymbol, "ERC20?", sizeof(out.assetSymbol) - 1);
-      formatBigUintDecimal(dataPtr + 36, 32, 6, out.amountStr, sizeof(out.amountStr));
+      // Contrato ERC-20 custom: mostrar dirección de contrato abreviada (anti blind-signing)
+      snprintf(out.assetSymbol, sizeof(out.assetSymbol), "0x%.4s..%.4s", contractLower, contractLower + 36);
+      formatBigUintDecimal(dataPtr + 36, 32, 18, out.amountStr, sizeof(out.amountStr));
     }
     formatEip55Address(dataPtr + 16, out.destAddr, keccakFn);
     out.valid = true;
