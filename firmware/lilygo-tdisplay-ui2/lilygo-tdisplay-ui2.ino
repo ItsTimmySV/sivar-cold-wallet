@@ -2278,13 +2278,12 @@ void handleShortPress() {
     } else {
       if (bleActive) {
         sendBleData("ERROR:CANCELLED_BY_USER\n");
-        stopBle();
       }
       Serial.println("ERROR:CANCELLED_BY_USER");
       isSigningPSBT = false;
       psbtAllDestsReviewed = false;
       g_usdPriceHint = 0.0;
-      currentState = STATE_READY_HOME;
+      currentState = bleActive ? STATE_BLE_WAITING : STATE_READY_HOME;
     }
     break;
 
@@ -2294,9 +2293,9 @@ void handleShortPress() {
     g_pendingRawTxLen = 0;
     g_pendingSignType = SIGN_NONE;
     g_usdPriceHint = 0.0;
-    if (bleActive) { sendBleData("ERROR:USER_CANCELLED\n"); stopBle(); }
+    if (bleActive) sendBleData("ERROR:USER_CANCELLED\n");
     else Serial.println("ERROR:USER_CANCELLED");
-    currentState = STATE_READY_HOME;
+    currentState = bleActive ? STATE_BLE_WAITING : STATE_READY_HOME;
     break;
 
   case STATE_PSBT_SIGNED_SUCCESS:
@@ -2924,13 +2923,12 @@ void handleButton2ShortPress() {
   case STATE_PSBT_REVIEW:
     if (bleActive) {
       sendBleData("ERROR:CANCELLED_BY_USER\n");
-      stopBle();
     }
     Serial.println("ERROR:CANCELLED_BY_USER");
     isSigningPSBT = false;
     psbtAllDestsReviewed = false;
     g_usdPriceHint = 0.0;
-    currentState = STATE_READY_HOME;
+    currentState = bleActive ? STATE_BLE_WAITING : STATE_READY_HOME;
     break;
 
   case STATE_MC_TX_REVIEW:
@@ -2939,9 +2937,9 @@ void handleButton2ShortPress() {
     g_pendingRawTxLen = 0;
     g_pendingSignType = SIGN_NONE;
     g_usdPriceHint = 0.0;
-    if (bleActive) { sendBleData("ERROR:USER_CANCELLED\n"); stopBle(); }
+    if (bleActive) sendBleData("ERROR:USER_CANCELLED\n");
     else Serial.println("ERROR:USER_CANCELLED");
-    currentState = STATE_READY_HOME;
+    currentState = bleActive ? STATE_BLE_WAITING : STATE_READY_HOME;
     break;
 
   case STATE_PSBT_SIGNED_SUCCESS:
