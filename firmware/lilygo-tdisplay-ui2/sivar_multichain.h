@@ -986,6 +986,305 @@ static bool parseSolanaMessage(const uint8_t* msg, size_t len, ParsedSolTx& out)
   return true;
 }
 
+// ============================================================================
+// 5. XRP LEDGER (XRPL): BASE58CHECK, PARSER CANONICO ANTI-BLIND-SIGNING + SHA512Half
+//    Soporta exclusivamente:
+//      - Payment en XRP nativo (drops) con DestinationTag opcional
+//      - Payment en RLUSD oficial (issuer rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De)
+//      - TrustSet exclusivo para activar linea RLUSD oficial
+// ============================================================================
+static size_t encodeXrpBase58Check(const uint8_t version, const uint8_t payload20[20], char* out, size_t maxOut) {
+  static const char XRP_ALPH[] = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz";
+  uint8_t raw[25];
+  raw[0] = version;
+  memcpy(raw + 1, payload20, 20);
+
+  uint8_t h1[32], h2[32];
+  mbedtls_sha256(raw, 21, h1, 0);
+  mbedtls_sha256(h1, 32, h2, 0);
+  memcpy(raw + 21, h2, 4);
+
+  size_t zeros = 0;
+  while (zeros < 25 && raw[zeros] == 0) zeros++;
+
+  uint8_t buf[64] = {0};
+  size_t size = 40;
+  size_t length = 0;
+  for (size_t i = zeros; i < 25; i++) {
+    int carry = raw[i];
+    size_t j = 0;
+    for (int it = (int)size - 1; (carry != 0 || j < length) && it >= 0; it--, j++) {
+      carry += 256 * buf[it];
+      buf[it] = (uint8_t)(carry % 58);
+      carry /= 58;
+    }
+    length = j;
+  }
+
+  size_t it = size - length;
+  while (it < size && buf[it] == 0) it++;
+
+  size_t outLen = zeros + (size - it);
+  if (outLen + 1 > maxOut) return 0;
+
+  size_t pos = 0;
+  for (size_t i = 0; i < zeros; i++) out[pos++] = XRP_ALPH[0];
+  for (; it < size; it++) out[pos++] = XRP_ALPH[buf[it]];
+  out[pos] = '\0';
+  return pos;
+}
+
+static uint32_t readU32BE(const uint8_t* p) {
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static uint64_t readU64BE(const uint8_t* p) {
+  uint64_t v = 0;
+  for (int i = 0; i < 8; i++) v = (v << 8) | p[i];
+  return v;
+}
+
+static void formatXrpDrops(uint64_t drops, char* out, size_t maxOut, int maxFrac = 6) {
+  uint64_t whole = drops / 1000000ULL;
+  uint64_t frac = drops % 1000000ULL;
+  if (frac == 0) {
+    snprintf(out, maxOut, "%llu", (unsigned long long)whole);
+    return;
+  }
+  char fbuf[8];
+  snprintf(fbuf, sizeof(fbuf), "%06llu", (unsigned long long)frac);
+  int flen = 6;
+  if (maxFrac < flen) { fbuf[maxFrac] = '\0'; flen = maxFrac; }
+  while (flen > 1 && fbuf[flen - 1] == '0') fbuf[--flen] = '\0';
+  snprintf(out, maxOut, "%llu.%s", (unsigned long long)whole, fbuf);
+}
+
+static bool formatXrplIouPositive(const uint8_t be8[8], char* out, size_t maxOut) {
+  uint64_t raw = readU64BE(be8);
+  if ((raw & 0x8000000000000000ULL) == 0) return false; // Debe ser IOU bit 63 = 1
+  if (raw == 0x8000000000000000ULL) return false;       // Rechazar monto 0
+  if ((raw & 0x4000000000000000ULL) == 0) return false; // Debe ser positivo (bit 62 = 1)
+
+  int exp = (int)((raw >> 54) & 0xFF) - 97;
+  uint64_t mant = raw & 0x003FFFFFFFFFFFFFULL;
+  if (mant < 1000000000000000ULL || mant > 9999999999999999ULL) return false;
+  if (exp < -96 || exp > 80) return false;
+
+  char mbuf[20];
+  snprintf(mbuf, sizeof(mbuf), "%016llu", (unsigned long long)mant);
+  int dotPos = 16 + exp;
+
+  if (dotPos <= 0) {
+    int leadZeros = -dotPos;
+    if (leadZeros >= 6) {
+      snprintf(out, maxOut, "<0.000001");
+      return true;
+    }
+    char frac[10];
+    int p = 0;
+    for (int i = 0; i < leadZeros && p < 6; i++) frac[p++] = '0';
+    for (int i = 0; i < 16 && p < 6; i++) frac[p++] = mbuf[i];
+    frac[p] = '\0';
+    while (p > 1 && frac[p - 1] == '0') frac[--p] = '\0';
+    snprintf(out, maxOut, "0.%s", frac);
+    return true;
+  }
+
+  if (dotPos >= 16) {
+    int tailZeros = dotPos - 16;
+    if (tailZeros > 12) {
+      snprintf(out, maxOut, ">1e27");
+      return true;
+    }
+    size_t pos = 0;
+    for (int i = 0; i < 16 && pos + 1 < maxOut; i++) out[pos++] = mbuf[i];
+    for (int i = 0; i < tailZeros && pos + 1 < maxOut; i++) out[pos++] = '0';
+    out[pos] = '\0';
+    return true;
+  }
+
+  char intPart[20];
+  memcpy(intPart, mbuf, dotPos);
+  intPart[dotPos] = '\0';
+
+  char frac[10];
+  int flen = 16 - dotPos;
+  if (flen > 6) flen = 6;
+  memcpy(frac, mbuf + dotPos, flen);
+  frac[flen] = '\0';
+  while (flen > 0 && frac[flen - 1] == '0') frac[--flen] = '\0';
+
+  if (flen == 0) snprintf(out, maxOut, "%s", intPart);
+  else snprintf(out, maxOut, "%s.%s", intPart, frac);
+  return true;
+}
+
+struct ParsedXrpTx {
+  bool valid;
+  bool isTrustSet;
+  bool isRlusd;
+  bool hasDestTag;
+  uint32_t destTag;
+  uint16_t txType;
+  char assetSymbol[12];
+  char amountStr[36];
+  char feeStr[24];
+  char destAddr[42];
+  uint8_t accountId[20];
+  size_t signingPubKeyOffset;
+};
+
+static bool parseXrpTx(const uint8_t* raw, size_t rawLen, ParsedXrpTx& out) {
+  memset(&out, 0, sizeof(out));
+  if (!raw || rawLen < 40 || rawLen > 512) return false;
+
+  // Emisor oficial RLUSD en XRPL: rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De
+  static const uint8_t RLUSD_ISSUER[20] = {
+    0xe5, 0xe9, 0x61, 0xc6, 0xa0, 0x25, 0xc9, 0x40, 0x4a, 0xa7,
+    0xb6, 0x62, 0xdd, 0x1d, 0xf9, 0x75, 0xbe, 0x75, 0xd1, 0x3e
+  };
+  static const uint8_t RLUSD_CUR[20] = {
+    'R', 'L', 'U', 'S', 'D', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+  };
+
+  bool hasTxType = false, hasSeq = false, hasLastLedger = false, hasFee = false;
+  bool hasAmount = false, hasLimit = false, hasAccount = false, hasDest = false;
+  uint32_t flags = 0;
+  uint32_t prevKey = 0;
+  size_t pos = 0;
+
+  while (pos < rawLen) {
+    uint8_t b0 = raw[pos++];
+    uint8_t tc = (b0 >> 4) & 0x0F;
+    uint8_t fc = b0 & 0x0F;
+    if (tc == 0) { if (pos >= rawLen) return false; tc = raw[pos++]; }
+    if (fc == 0) { if (pos >= rawLen) return false; fc = raw[pos++]; }
+
+    uint32_t fKey = ((uint32_t)tc << 8) | fc;
+    if (fKey <= prevKey) return false; // Orden canónico estricto sin duplicados
+    prevKey = fKey;
+
+    if (tc == 1 && fc == 2) { // TransactionType (UInt16)
+      if (pos + 2 > rawLen) return false;
+      out.txType = ((uint16_t)raw[pos] << 8) | raw[pos + 1];
+      pos += 2;
+      if (out.txType != 0 && out.txType != 20) return false; // Solo Payment(0) o TrustSet(20)
+      hasTxType = true;
+    } else if (tc == 2 && fc == 2) { // Flags (UInt32)
+      if (pos + 4 > rawLen) return false;
+      flags = readU32BE(raw + pos);
+      pos += 4;
+    } else if (tc == 2 && fc == 4) { // Sequence (UInt32)
+      if (pos + 4 > rawLen) return false;
+      pos += 4;
+      hasSeq = true;
+    } else if (tc == 2 && fc == 14) { // DestinationTag (UInt32)
+      if (pos + 4 > rawLen) return false;
+      out.destTag = readU32BE(raw + pos);
+      out.hasDestTag = true;
+      pos += 4;
+    } else if (tc == 2 && fc == 27) { // LastLedgerSequence (UInt32)
+      if (pos + 4 > rawLen) return false;
+      pos += 4;
+      hasLastLedger = true;
+    } else if (tc == 6 && fc == 1) { // Amount (XRP 8B o RLUSD IOU 48B)
+      if (pos + 8 > rawLen) return false;
+      if ((raw[pos] & 0x80) == 0) {
+        // XRP drops
+        if ((raw[pos] & 0x40) == 0) return false; // Debe ser positivo
+        uint64_t drops = readU64BE(raw + pos) & 0x3FFFFFFFFFFFFFFFULL;
+        if (drops == 0) return false;
+        pos += 8;
+        out.isRlusd = false;
+        strncpy(out.assetSymbol, "XRP", sizeof(out.assetSymbol) - 1);
+        formatXrpDrops(drops, out.amountStr, sizeof(out.amountStr), 6);
+      } else {
+        // IOU 48 bytes: debe ser estrictamente RLUSD oficial
+        if (pos + 48 > rawLen) return false;
+        if (!formatXrplIouPositive(raw + pos, out.amountStr, sizeof(out.amountStr))) return false;
+        if (memcmp(raw + pos + 8, RLUSD_CUR, 20) != 0) return false;
+        if (memcmp(raw + pos + 28, RLUSD_ISSUER, 20) != 0) return false;
+        pos += 48;
+        out.isRlusd = true;
+        strncpy(out.assetSymbol, "RLUSD", sizeof(out.assetSymbol) - 1);
+      }
+      hasAmount = true;
+    } else if (tc == 6 && fc == 3) { // LimitAmount (48B IOU, TrustSet RLUSD)
+      if (pos + 48 > rawLen) return false;
+      if (!formatXrplIouPositive(raw + pos, out.amountStr, sizeof(out.amountStr))) return false;
+      if (memcmp(raw + pos + 8, RLUSD_CUR, 20) != 0) return false;
+      if (memcmp(raw + pos + 28, RLUSD_ISSUER, 20) != 0) return false;
+      pos += 48;
+      hasLimit = true;
+    } else if (tc == 6 && fc == 8) { // Fee (8B XRP drops)
+      if (pos + 8 > rawLen) return false;
+      if ((raw[pos] & 0x80) != 0 || (raw[pos] & 0x40) == 0) return false;
+      uint64_t feeDrops = readU64BE(raw + pos) & 0x3FFFFFFFFFFFFFFFULL;
+      if (feeDrops == 0 || feeDrops > 5000000ULL) return false; // Límite de seguridad: <= 5 XRP
+      pos += 8;
+      formatXrpDrops(feeDrops, out.feeStr, sizeof(out.feeStr), 6);
+      hasFee = true;
+    } else if (tc == 7 && fc == 3) { // SigningPubKey (VL 33 bytes secp256k1 comprimida)
+      if (pos >= rawLen || raw[pos] != 33) return false;
+      pos++;
+      if (pos + 33 > rawLen) return false;
+      out.signingPubKeyOffset = pos;
+      pos += 33;
+    } else if (tc == 8 && fc == 1) { // Account (VL 20 bytes)
+      if (pos >= rawLen || raw[pos] != 20) return false;
+      pos++;
+      if (pos + 20 > rawLen) return false;
+      memcpy(out.accountId, raw + pos, 20);
+      pos += 20;
+      hasAccount = true;
+    } else if (tc == 8 && fc == 3) { // Destination (VL 20 bytes)
+      if (pos >= rawLen || raw[pos] != 20) return false;
+      pos++;
+      if (pos + 20 > rawLen) return false;
+      if (encodeXrpBase58Check(0x00, raw + pos, out.destAddr, sizeof(out.destAddr)) == 0) return false;
+      pos += 20;
+      hasDest = true;
+    } else {
+      return false; // Rechazar campos desconocidos / blind-signing
+    }
+  }
+
+  if (pos != rawLen || !hasTxType || !hasSeq || !hasLastLedger || !hasFee || out.signingPubKeyOffset == 0 || !hasAccount) {
+    return false;
+  }
+
+  if (out.txType == 0) {
+    // Payment: sin LimitAmount, sin partial payment flag
+    if (!hasAmount || !hasDest || hasLimit || flags != 0) return false;
+    out.isTrustSet = false;
+  } else {
+    // TrustSet exclusivo para RLUSD oficial
+    if (!hasLimit || hasAmount || hasDest || out.hasDestTag) return false;
+    if (flags != 0 && flags != 0x00020000UL) return false; // Solo 0 o tfSetNoRipple
+    out.isTrustSet = true;
+    out.isRlusd = true;
+    strncpy(out.assetSymbol, "RLUSD", sizeof(out.assetSymbol) - 1);
+    encodeXrpBase58Check(0x00, RLUSD_ISSUER, out.destAddr, sizeof(out.destAddr));
+  }
+
+  out.valid = true;
+  return true;
+}
+
+static void xrpSignDigest512Half(const uint8_t* rawTx, size_t rawLen, uint8_t out32[32]) {
+  static const uint8_t STX_PREFIX[4] = { 0x53, 0x54, 0x58, 0x00 }; // "STX\0"
+  uint8_t full64[64];
+  mbedtls_sha512_context ctx;
+  mbedtls_sha512_init(&ctx);
+  mbedtls_sha512_starts(&ctx, 0);
+  mbedtls_sha512_update(&ctx, STX_PREFIX, 4);
+  mbedtls_sha512_update(&ctx, rawTx, rawLen);
+  mbedtls_sha512_finish(&ctx, full64);
+  mbedtls_sha512_free(&ctx);
+  memcpy(out32, full64, 32);
+  zeroize(full64, sizeof(full64));
+}
+
 } // namespace SivarMC
 
 #endif // SIVAR_MULTICHAIN_H

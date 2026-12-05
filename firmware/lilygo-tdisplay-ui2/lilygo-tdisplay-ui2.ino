@@ -11,6 +11,7 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <Bitcoin.h>
+#include <Hash.h>
 #include <PSBT.h>
 #include <Preferences.h>
 #include <SPI.h>
@@ -378,6 +379,8 @@ enum WalletState {
   STATE_SHOW_EVM_QR,
   STATE_SHOW_SOL_ADDR,
   STATE_SHOW_SOL_QR,
+  STATE_SHOW_XRP_ADDR,
+  STATE_SHOW_XRP_QR,
   STATE_PROMPT_BLE,
   STATE_BLE_WAITING,
   STATE_PROMPT_VIEW_SEED,
@@ -396,16 +399,19 @@ enum PendingSignType {
   SIGN_EVM_TX = 2,
   SIGN_SOL_TX = 3,
   SIGN_INIT_MC = 4,
-  SIGN_SOL_UNLOCK = 5
+  SIGN_SOL_UNLOCK = 5,
+  SIGN_XRP_TX = 6
 };
 
 String currentEvmAddress = "";
 String currentSolAddress = "";
+String currentXrpAddress = "";
 PendingSignType g_pendingSignType = SIGN_NONE;
 uint8_t g_pendingRawTx[1024];
 size_t g_pendingRawTxLen = 0;
 SivarMC::ParsedEvmTx g_parsedEvmTx;
 SivarMC::ParsedSolTx g_parsedSolTx;
+SivarMC::ParsedXrpTx g_parsedXrpTx;
 uint8_t g_solWarmPriv[32] = {0};
 int64_t g_solWarmUntilUs = 0;
 void clearSolWarmKey() {
@@ -1440,7 +1446,7 @@ void handleIncomingCommand(String cmd, bool fromBle) {
     return;
   }
 
-  if (cmd.equalsIgnoreCase("GET_EVM_ADDR") || cmd.equalsIgnoreCase("GET_SOL_ADDR") || cmd.equalsIgnoreCase("GET_ACCOUNTS")) {
+  if (cmd.equalsIgnoreCase("GET_EVM_ADDR") || cmd.equalsIgnoreCase("GET_SOL_ADDR") || cmd.equalsIgnoreCase("GET_XRP_ADDR") || cmd.equalsIgnoreCase("GET_ACCOUNTS")) {
     if (esp_timer_get_time() > g_allowedZpubUntil) {
       if (fromBle) sendBleData("ERROR:NO_AUTH\n");
       else Serial.println("ERROR:NO_AUTH");
@@ -1451,7 +1457,7 @@ void handleIncomingCommand(String cmd, bool fromBle) {
       else Serial.println("ERROR:NO_WALLET");
       return;
     }
-    if (currentEvmAddress.length() == 0 || currentSolAddress.length() == 0) {
+    if (currentEvmAddress.length() == 0 || currentSolAddress.length() == 0 || currentXrpAddress.length() == 0) {
       g_pendingSignType = SIGN_INIT_MC;
       isSigningPSBT = true;
       wantsToViewSeed = false;
@@ -1467,7 +1473,8 @@ void handleIncomingCommand(String cmd, bool fromBle) {
     String resp;
     if (cmd.equalsIgnoreCase("GET_EVM_ADDR")) resp = "EVM_ADDR:" + currentEvmAddress + "\n";
     else if (cmd.equalsIgnoreCase("GET_SOL_ADDR")) resp = "SOL_ADDR:" + currentSolAddress + "\n";
-    else resp = "ACCOUNTS:" + currentZpub + "|" + currentEvmAddress + "|" + currentSolAddress + "\n";
+    else if (cmd.equalsIgnoreCase("GET_XRP_ADDR")) resp = "XRP_ADDR:" + currentXrpAddress + "\n";
+    else resp = "ACCOUNTS:" + currentZpub + "|" + currentEvmAddress + "|" + currentSolAddress + "|" + currentXrpAddress + "\n";
     if (fromBle) sendBleData(resp);
     else Serial.print(resp);
     return;
@@ -1625,6 +1632,38 @@ void handleIncomingCommand(String cmd, bool fromBle) {
       g_pendingRawTxLen = 0; g_pendingSignType = SIGN_NONE;
       if (fromBle) sendBleData("ERROR:INVALID_SOL_TX\n");
       else Serial.println("ERROR:INVALID_SOL_TX");
+    }
+    return;
+  }
+
+  if (cmd.startsWith("SIGN_XRP:")) {
+    bool isSafeIdleState = (currentZpub.length() > 0) && (
+      currentState == STATE_READY_HOME || currentState == STATE_MENU_RECEIVE || currentState == STATE_SELECT_COIN || currentState == STATE_BLE_WAITING ||
+      currentState == STATE_SHOW_ADDRESS || currentState == STATE_SHOW_ADDRESS_QR ||
+      currentState == STATE_SHOW_ZPUB_QR || currentState == STATE_SHOW_EVM_ADDR ||
+      currentState == STATE_SHOW_EVM_QR || currentState == STATE_SHOW_SOL_ADDR ||
+      currentState == STATE_SHOW_SOL_QR || currentState == STATE_SHOW_XRP_ADDR ||
+      currentState == STATE_SHOW_XRP_QR || currentState == STATE_PROMPT_BLE ||
+      currentState == STATE_PROMPT_VIEW_SEED || currentState == STATE_PROMPT_DELETE);
+    if (!isSafeIdleState) {
+      const char* err = (currentZpub.length() == 0) ? "ERROR:NO_WALLET\n" : "ERROR:BUSY_SIGNING\n";
+      if (fromBle) sendBleData(err); else Serial.print(err);
+      return;
+    }
+    String hexStr = cmd.substring(9); hexStr.trim();
+    size_t rawLen = SivarMC::hexToBytes(hexStr.c_str(), g_pendingRawTx, sizeof(g_pendingRawTx));
+    if (rawLen > 0 && SivarMC::parseXrpTx(g_pendingRawTx, rawLen, g_parsedXrpTx)) {
+      g_pendingRawTxLen = rawLen;
+      g_pendingSignType = SIGN_XRP_TX;
+      if (fromBle) sendBleData("{\"status\":\"ok\",\"msg\":\"XRP_TX_LOADED\"}\n");
+      else Serial.println("{\"status\":\"ok\",\"msg\":\"XRP_TX_LOADED\"}");
+      currentState = STATE_MC_TX_REVIEW;
+      renderScreen();
+    } else {
+      SivarMC::zeroize(g_pendingRawTx, sizeof(g_pendingRawTx));
+      g_pendingRawTxLen = 0; g_pendingSignType = SIGN_NONE;
+      if (fromBle) sendBleData("ERROR:INVALID_XRP_TX\n");
+      else Serial.println("ERROR:INVALID_XRP_TX");
     }
     return;
   }
@@ -2206,7 +2245,7 @@ void handleShortPress() {
     break;
 
   case STATE_SELECT_COIN:
-    receiveCoinOption = (receiveCoinOption + 1) % 5;
+    receiveCoinOption = (receiveCoinOption + 1) % 6;
     break;
 
   case STATE_SHOW_ADDRESS:
@@ -2235,6 +2274,14 @@ void handleShortPress() {
 
   case STATE_SHOW_SOL_QR:
     currentState = STATE_SHOW_SOL_ADDR;
+    break;
+
+  case STATE_SHOW_XRP_ADDR:
+    currentState = STATE_SHOW_XRP_QR;
+    break;
+
+  case STATE_SHOW_XRP_QR:
+    currentState = STATE_SHOW_XRP_ADDR;
     break;
 
   case STATE_PROMPT_BLE:
@@ -2590,6 +2637,9 @@ void handleLongPress() {
       if (currentSolAddress.length() > 0) currentState = STATE_SHOW_SOL_ADDR;
       else showToast("SOLANA", "Desbloquea con PIN", "para activar SOL", COL_BLUE);
     } else if (receiveCoinOption == 3) {
+      if (currentXrpAddress.length() > 0) currentState = STATE_SHOW_XRP_ADDR;
+      else showToast("XRP LEDGER", "Desbloquea con PIN", "para activar XRP", COL_BLUE);
+    } else if (receiveCoinOption == 4) {
       showToast("ZPUB QR", "Generando codigo QR...", nullptr, COL_BLUE);
       currentState = STATE_SHOW_ZPUB_QR;
     } else {
@@ -2615,6 +2665,8 @@ void handleLongPress() {
   case STATE_SHOW_EVM_QR:
   case STATE_SHOW_SOL_ADDR:
   case STATE_SHOW_SOL_QR:
+  case STATE_SHOW_XRP_ADDR:
+  case STATE_SHOW_XRP_QR:
     // No autorizar ZPUB desde pantallas de direcciones individuales
     break;
 
@@ -2880,7 +2932,7 @@ void handleButton2ShortPress() {
     break;
 
   case STATE_SELECT_COIN:
-    receiveCoinOption = (receiveCoinOption + 4) % 5;
+    receiveCoinOption = (receiveCoinOption + 5) % 6;
     break;
 
   case STATE_SHOW_ADDRESS:
@@ -2890,6 +2942,8 @@ void handleButton2ShortPress() {
   case STATE_SHOW_EVM_QR:
   case STATE_SHOW_SOL_ADDR:
   case STATE_SHOW_SOL_QR:
+  case STATE_SHOW_XRP_ADDR:
+  case STATE_SHOW_XRP_QR:
     currentState = STATE_SELECT_COIN;
     break;
 
@@ -3239,11 +3293,11 @@ void renderScreen() {
 
     case STATE_SELECT_COIN: {
       drawFrameAndHeader("ELEGIR ACTIVO", COL_BLUE);
-      const char* coins[5] = { "Bitcoin (BTC)", "EVM (ETH/Base/Pol)", "Solana (SOL/USDC)", "Exportar ZPUB (QR)", "< Volver al Inicio" };
+      const char* coins[6] = { "Bitcoin (BTC)", "EVM (ETH/Base/Pol)", "Solana (SOL/USDC)", "XRP (XRPL/RLUSD)", "Exportar ZPUB (QR)", "< Volver al Inicio" };
       // Ventana deslizante de 3 opciones visibles para que respire bien
       int startIdx = receiveCoinOption - 1;
       if (startIdx < 0) startIdx = 0;
-      if (startIdx > 2) startIdx = 2;
+      if (startIdx > 3) startIdx = 3;
       for (int row = 0; row < 3; row++) {
         int idx = startIdx + row;
         int boxY = 33 + row * 25;
@@ -3317,6 +3371,20 @@ void renderScreen() {
 
     case STATE_SHOW_SOL_QR:
       drawCenteredQRCode(currentSolAddress.c_str(), "SOL", "SPL");
+      break;
+
+    case STATE_SHOW_XRP_ADDR:
+      drawFrameAndHeader("XRP LEDGER (r..)", COL_BLUE);
+      drawFontCentered(&FreeSans9pt7b, currentXrpAddress.substring(0, 18).c_str(), 50, COL_WHITE);
+      if (currentXrpAddress.length() > 18) {
+        drawFontCentered(&FreeSans9pt7b, currentXrpAddress.substring(18).c_str(), 72, COL_WHITE);
+      }
+      drawCenteredText("XRP / RLUSD (XRPL)", 94, 1, COL_ACCENT);
+      drawFooterHint("Arr: Ver QR | Abj: Atras", COL_BLUE);
+      break;
+
+    case STATE_SHOW_XRP_QR:
+      drawCenteredQRCode(currentXrpAddress.c_str(), "XRP", "XRPL");
       break;
 
     case STATE_PROMPT_BLE:
@@ -3450,7 +3518,7 @@ void renderScreen() {
     case STATE_MC_TX_REVIEW: {
       char hdr[28];
       String dAddr;
-      char amtBuf[40];
+      char amtBuf[44];
       char feeBuf[44];
       double amtVal = 0.0;
       if (g_pendingSignType == SIGN_EVM_TX) {
@@ -3459,6 +3527,21 @@ void renderScreen() {
         snprintf(feeBuf, sizeof(feeBuf), "Fee: %s", g_parsedEvmTx.maxFeeStr);
         dAddr = String(g_parsedEvmTx.destAddr);
         amtVal = atof(g_parsedEvmTx.amountStr);
+      } else if (g_pendingSignType == SIGN_XRP_TX) {
+        if (g_parsedXrpTx.isTrustSet) {
+          snprintf(hdr, sizeof(hdr), "XRPL: ACTIVAR RLUSD");
+          snprintf(amtBuf, sizeof(amtBuf), "TrustLine RLUSD");
+        } else {
+          snprintf(hdr, sizeof(hdr), "XRPL: %s", g_parsedXrpTx.assetSymbol);
+          snprintf(amtBuf, sizeof(amtBuf), "%s %s", g_parsedXrpTx.amountStr, g_parsedXrpTx.assetSymbol);
+          amtVal = atof(g_parsedXrpTx.amountStr);
+        }
+        if (g_parsedXrpTx.hasDestTag) {
+          snprintf(feeBuf, sizeof(feeBuf), "Tag:%lu Fee:%s XRP", (unsigned long)g_parsedXrpTx.destTag, g_parsedXrpTx.feeStr);
+        } else {
+          snprintf(feeBuf, sizeof(feeBuf), "Fee: %s XRP", g_parsedXrpTx.feeStr);
+        }
+        dAddr = String(g_parsedXrpTx.destAddr);
       } else {
         snprintf(hdr, sizeof(hdr), "SOLANA: %s", g_parsedSolTx.assetSymbol);
         snprintf(amtBuf, sizeof(amtBuf), "%s %s", g_parsedSolTx.amountStr, g_parsedSolTx.assetSymbol);
@@ -3614,6 +3697,24 @@ void deriveWalletKeys() {
       secureZero(solPriv, sizeof(solPriv));
     }
 
+    // Derivación XRP Ledger estándar BIP-44 secp256k1: m/44'/144'/0'/0/0
+    {
+      HDPrivateKey xrpKey = hd.derive("m/44'/144'/0'/0/0");
+      PublicKey xrpPub = xrpKey.publicKey();
+      uint8_t pub33[33] = {0}, acctId[20] = {0};
+      int plen = xrpPub.sec(pub33, sizeof(pub33));
+      if (plen == 33) {
+        hash160(pub33, 33, acctId);
+        char xrpBuf[42] = {0};
+        if (SivarMC::encodeXrpBase58Check(0x00, acctId, xrpBuf, sizeof(xrpBuf)) > 0) {
+          currentXrpAddress = String(xrpBuf);
+        }
+      }
+      xrpKey.wipe();
+      secureZero(pub33, sizeof(pub33));
+      secureZero(acctId, sizeof(acctId));
+    }
+
     account.wipe();
     hd.wipe();
   }
@@ -3679,7 +3780,7 @@ void executeMultiChainSigning() {
   }
 
   if (stype == SIGN_INIT_MC) {
-    showToast("ACTIVANDO EVM/SOL", "Derivando claves...", nullptr, COL_BLUE);
+    showToast("ACTIVANDO MULTI-CHAIN", "Derivando claves...", nullptr, COL_BLUE);
     String expectedZpub = currentZpub;
     deriveWalletKeys();
     bool match = (expectedZpub.length() == 0 || currentZpub == expectedZpub);
@@ -3688,6 +3789,7 @@ void executeMultiChainSigning() {
       currentZpub = expectedZpub;
       currentEvmAddress = "";
       currentSolAddress = "";
+      currentXrpAddress = "";
       showToast("PASSPHRASE ERROR", "No coincide ZPUB", nullptr, COL_RED);
       delay(2000);
       if (bleActive) sendBleData("ERROR:PASSPHRASE_MISMATCH\n");
@@ -3699,18 +3801,20 @@ void executeMultiChainSigning() {
     prefs.begin("bip39_sec", false);
     prefs.putString("evm_addr", currentEvmAddress);
     prefs.putString("sol_addr", currentSolAddress);
+    prefs.putString("xrp_addr", currentXrpAddress);
     prefs.end();
-    String resp = "ACCOUNTS:" + currentZpub + "|" + currentEvmAddress + "|" + currentSolAddress + "\n";
+    String resp = "ACCOUNTS:" + currentZpub + "|" + currentEvmAddress + "|" + currentSolAddress + "|" + currentXrpAddress + "\n";
     if (bleActive) sendBleData(resp);
     else Serial.print(resp);
-    showToast("MULTI-CHAIN OK!", "EVM y Solana listos", nullptr, COL_GREEN);
+    showToast("MULTI-CHAIN OK!", "EVM, SOL y XRP listos", nullptr, COL_GREEN);
     delay(1500);
     currentState = STATE_READY_HOME;
     flushButton(); renderScreen();
     return;
   }
 
-  showToast(stype == SIGN_EVM_TX ? "FIRMANDO EVM" : "FIRMANDO SOLANA", "Generando firma...", nullptr, COL_BLUE);
+  const char* signTitle = (stype == SIGN_EVM_TX) ? "FIRMANDO EVM" : (stype == SIGN_XRP_TX ? "FIRMANDO XRP" : "FIRMANDO SOLANA");
+  showToast(signTitle, "Generando firma...", nullptr, COL_BLUE);
   String outResp = "";
   bool ok = false;
 
@@ -3733,6 +3837,40 @@ void executeMultiChainSigning() {
       ok = true;
     }
     secureZero(sig64, sizeof(sig64));
+  } else if (stype == SIGN_XRP_TX && g_pendingRawTxLen > 0) {
+    HDPrivateKey root(g_mnemonic, g_passphrase);
+    HDPrivateKey xrpKey = root.derive("m/44'/144'/0'/0/0");
+    PublicKey xrpPub = xrpKey.publicKey();
+    uint8_t priv32[32], pub33[33], acctId[20], digest32[32], sig64[64], derBuf[76];
+    uint8_t pby = 0;
+    xrpKey.getSecret(priv32);
+    int plen = xrpPub.sec(pub33, sizeof(pub33));
+    if (plen == 33 && g_parsedXrpTx.signingPubKeyOffset + 33 <= g_pendingRawTxLen) {
+      hash160(pub33, 33, acctId);
+      // Seguridad crítica: verificar que el Account en la TX corresponde exactamente a nuestra clave m/44'/144'/0'/0/0
+      if (memcmp(acctId, g_parsedXrpTx.accountId, 20) == 0) {
+        memcpy(g_pendingRawTx + g_parsedXrpTx.signingPubKeyOffset, pub33, 33);
+        SivarMC::xrpSignDigest512Half(g_pendingRawTx, g_pendingRawTxLen, digest32);
+        int res = ecdsa_sign_digest(&secp256k1, priv32, digest32, sig64, &pby, NULL);
+        if (res == 0) {
+          int derLen = ecdsa_sig_to_der(sig64, derBuf);
+          if (derLen > 0 && derLen <= 72) {
+            char pubHex[67], derHex[150];
+            SivarMC::bytesToHex(pub33, 33, pubHex);
+            SivarMC::bytesToHex(derBuf, (size_t)derLen, derHex);
+            outResp = "SIGNED_XRP:" + String(pubHex) + ":" + String(derHex) + "\n";
+            ok = true;
+          }
+        }
+      }
+    }
+    xrpKey.wipe(); root.wipe();
+    secureZero(priv32, sizeof(priv32));
+    secureZero(pub33, sizeof(pub33));
+    secureZero(acctId, sizeof(acctId));
+    secureZero(digest32, sizeof(digest32));
+    secureZero(sig64, sizeof(sig64));
+    secureZero(derBuf, sizeof(derBuf));
   } else if (stype == SIGN_SOL_TX && g_pendingRawTxLen > 0) {
     uint8_t sig64[64];
     if (g_solWarmUntilUs != 0 && esp_timer_get_time() < g_solWarmUntilUs) {
@@ -3771,7 +3909,7 @@ void executeMultiChainSigning() {
   if (bleActive) { sendBleData(outResp); delay(300); stopBle(); }
   else Serial.print(outResp);
 
-  showToast("PAGO FIRMADO!", stype == SIGN_EVM_TX ? "Red EVM OK" : "Red Solana OK", "Enviado con exito", COL_GREEN);
+  showToast("PAGO FIRMADO!", stype == SIGN_EVM_TX ? "Red EVM OK" : (stype == SIGN_XRP_TX ? "XRP Ledger OK" : "Red Solana OK"), "Enviado con exito", COL_GREEN);
   currentState = STATE_PSBT_SIGNED_SUCCESS;
   flushButton();
 }
@@ -3779,7 +3917,7 @@ void executeMultiChainSigning() {
 void executePSBTSigning() {
   isSigningPSBT = false;
   isSigningPassphrase = false;
-  if (g_pendingSignType == SIGN_EVM_TX || g_pendingSignType == SIGN_SOL_TX || g_pendingSignType == SIGN_INIT_MC || g_pendingSignType == SIGN_SOL_UNLOCK) {
+  if (g_pendingSignType == SIGN_EVM_TX || g_pendingSignType == SIGN_SOL_TX || g_pendingSignType == SIGN_XRP_TX || g_pendingSignType == SIGN_INIT_MC || g_pendingSignType == SIGN_SOL_UNLOCK) {
     executeMultiChainSigning();
     return;
   }
@@ -3929,6 +4067,7 @@ void saveWalletToNVS(const char *pinStr) {
   prefs.putString("addr0", currentAddress);
   prefs.putString("evm_addr", currentEvmAddress);
   prefs.putString("sol_addr", currentSolAddress);
+  prefs.putString("xrp_addr", currentXrpAddress);
   prefs.putBytes("mfp", g_masterFingerprint, 4);
   prefs.putBool("has_mfp", g_hasMasterFingerprint);
   prefs.putBool("has_wallet", true);
@@ -3960,6 +4099,7 @@ bool loadWalletFromNVS() {
   currentAddress = prefs.getString("addr0", "");
   currentEvmAddress = prefs.getString("evm_addr", "");
   currentSolAddress = prefs.getString("sol_addr", "");
+  currentXrpAddress = prefs.getString("xrp_addr", "");
   g_hasPassphrase = prefs.getBool("has_pass", false);
   g_hasMasterFingerprint = prefs.getBool("has_mfp", false);
   if (g_hasMasterFingerprint) {
@@ -4104,12 +4244,15 @@ bool verifyPinAndDecrypt(const char *pinStr) {
   // NUNCA auto-derivar si g_hasPassphrase es true y g_passphrase está vacía
   // (strlen == 0), para no sobrescribir Flash con la clave pública de la
   // cartera señuelo (sin passphrase).
-  if ((currentZpub.length() == 0 || !g_hasMasterFingerprint) &&
+  if ((currentZpub.length() == 0 || !g_hasMasterFingerprint || currentEvmAddress.length() == 0 || currentSolAddress.length() == 0 || currentXrpAddress.length() == 0) &&
       (!g_hasPassphrase || strlen(g_passphrase) > 0)) {
     deriveWalletKeys();
     prefs.begin("bip39_sec", false);
     prefs.putString("zpub", currentZpub);
     prefs.putString("addr0", currentAddress);
+    prefs.putString("evm_addr", currentEvmAddress);
+    prefs.putString("sol_addr", currentSolAddress);
+    prefs.putString("xrp_addr", currentXrpAddress);
     prefs.putBytes("mfp", g_masterFingerprint, 4);
     prefs.putBool("has_mfp", g_hasMasterFingerprint);
     prefs.end();
@@ -4135,6 +4278,7 @@ void clearWalletFromNVS() {
   currentAddress = "";
   currentEvmAddress = "";
   currentSolAddress = "";
+  currentXrpAddress = "";
   currentAddressIndex = 0;
   g_hasMasterFingerprint = false;
   memset(g_masterFingerprint, 0, 4);
