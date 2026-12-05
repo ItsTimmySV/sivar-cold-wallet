@@ -74,6 +74,8 @@ enum WalletState {
   STATE_SHOW_XRP_QR,
   STATE_PROMPT_BLE,
   STATE_BLE_WAITING,
+  STATE_MENU_SETTINGS,
+  STATE_SETTINGS_MENU,
   STATE_PROMPT_VIEW_SEED,
   STATE_INPUT_PIN_FOR_SEED,
   STATE_VIEW_SEED_AUTHORIZED,
@@ -83,6 +85,25 @@ enum WalletState {
   STATE_MC_TX_REVIEW,
   STATE_PSBT_SIGNED_SUCCESS
 };
+
+bool g_langEn = false;
+int settingsMenuOption = 0;
+static inline const char* tr(const char* es, const char* en) {
+  return g_langEn ? en : es;
+}
+static void loadLangPref() {
+  Preferences lp;
+  lp.begin("sivar_cfg", true);
+  g_langEn = lp.getBool("lang_en", false);
+  lp.end();
+}
+static void saveLangPref(bool en) {
+  g_langEn = en;
+  Preferences lp;
+  lp.begin("sivar_cfg", false);
+  lp.putBool("lang_en", en);
+  lp.end();
+}
 
 // Estado Multi-Chain (EVM: ETH/ARB/POL/BASE/OP/BSC + Solana SPL + XRP Ledger)
 enum PendingSignType {
@@ -430,17 +451,17 @@ void drawKdfProgress(uint32_t done, uint32_t total) {
   display.setTextColor(SSD1306_WHITE);
   display.setTextSize(1);
   // Layout sin solapamientos (fuente 8px de alto):
-  // titulo y=9..16 | aviso y=21..28 | porcentaje y=33..40 | barra y=44..54
-  display.setCursor(14, 9);
-  display.println("GENERANDO CLAVES");
-  display.setCursor(22, 21);
-  display.println("NO APAGUES");
-  display.setCursor(60 - (pct >= 10 ? 6 : 0), 33);
+  // titulo y=7..15 | aviso y=19..27 | porcentaje y=31..39 | barra y=45..55
+  display.setCursor(14, 7);
+  display.println(tr("GENERANDO CLAVES", "DERIVING KEYS"));
+  display.setCursor(22, 19);
+  display.println(tr("NO APAGUES", "DO NOT UNPLUG"));
+  display.setCursor(60 - (pct >= 10 ? 6 : 0), 31);
   display.print(pct); display.print("%");
   // Barra de progreso
   int barW = (int)((pct * 96) / 100);
-  display.drawRect(14, 44, 100, 10, SSD1306_WHITE);
-  display.fillRect(16, 46, barW, 6, SSD1306_WHITE);
+  display.drawRect(14, 45, 100, 10, SSD1306_WHITE);
+  display.fillRect(16, 47, barW, 6, SSD1306_WHITE);
   display.display();
 }
 
@@ -1713,6 +1734,7 @@ void setup() {
     return;
   }
 
+  loadLangPref();
   if (loadWalletFromNVS()) {
     initBleStack();
     if (currentZpub.length() == 0) {
@@ -1940,13 +1962,21 @@ void handleShortPress() {
       break;
 
     case STATE_PROMPT_BLE:
-      currentState = STATE_PROMPT_VIEW_SEED;
+      currentState = STATE_MENU_SETTINGS;
       break;
 
     case STATE_BLE_WAITING:
       if (millis() - bleEnteredAt < 500) break;
       stopBle();
       currentState = STATE_READY_HOME;
+      break;
+
+    case STATE_MENU_SETTINGS:
+      currentState = STATE_READY_HOME;
+      break;
+
+    case STATE_SETTINGS_MENU:
+      settingsMenuOption = (settingsMenuOption + 1) % 4;
       break;
 
     case STATE_PROMPT_VIEW_SEED:
@@ -2465,6 +2495,38 @@ void handleLongPress() {
       // No tocar BLE: el loop redibuja BLE_WAITING con "AUTH 30s: ACTIVA!"
       break;
 
+    case STATE_MENU_SETTINGS:
+      settingsMenuOption = 0;
+      currentState = STATE_SETTINGS_MENU;
+      break;
+
+    case STATE_SETTINGS_MENU:
+      if (settingsMenuOption == 0) {
+        saveLangPref(!g_langEn);
+        display.clearDisplay();
+        display.drawRect(0, 0, 128, 64, SSD1306_WHITE);
+        display.setCursor(20, 20);
+        display.println(tr("IDIOMA", "LANGUAGE"));
+        display.setCursor(16, 36);
+        display.println(tr("Espanol activo", "English active"));
+        display.display();
+        delay(650);
+        flushButton();
+      } else if (settingsMenuOption == 1) {
+        wantsToViewSeed = true;
+        wantsToDeleteWallet = false;
+        isSigningPSBT = false;
+        currentPinIndex = 0;
+        for (int i = 0; i < 6; i++) pinDigits[i] = 0;
+        currentState = STATE_INPUT_PIN_FOR_SEED;
+      } else if (settingsMenuOption == 2) {
+        deleteSelectionIsYes = false;
+        currentState = STATE_CONFIRM_DELETE;
+      } else {
+        currentState = STATE_READY_HOME;
+      }
+      break;
+
     case STATE_PROMPT_VIEW_SEED:
       wantsToViewSeed = true;
       wantsToDeleteWallet = false;
@@ -2758,6 +2820,14 @@ void handleButton2ShortPress() {
       if (millis() - bleEnteredAt < 500) break;
       stopBle();
       currentState = STATE_READY_HOME;
+      break;
+
+    case STATE_MENU_SETTINGS:
+      currentState = STATE_PROMPT_BLE;
+      break;
+
+    case STATE_SETTINGS_MENU:
+      settingsMenuOption = (settingsMenuOption + 3) % 4;
       break;
 
     case STATE_PROMPT_VIEW_SEED:
@@ -3102,28 +3172,35 @@ void renderScreen() {
       oledDrawShield(18, 32);
       display.setTextSize(1);
       display.setCursor(34, 17);
-      display.print("WALLET ACTIVA");
+      display.print(tr("WALLET ACTIVA", "WALLET READY"));
       display.setCursor(34, 28);
-      display.print("BTC | EVM | SOL");
+      display.print("BTC EVM SOL XRP");
       display.setCursor(34, 39);
-      display.printf("Seed: %s", g_hasPassphrase ? "12+Pass" : "12 Palab");
-      oledFooterBar("Clic:Menu", "Mant:Dormir");
+      display.printf("Seed: %s", g_hasPassphrase ? "12+Pass" : tr("12 Palab", "12 Words"));
+      oledFooterBar(tr("Clic:Menu", "Clk:Menu"), tr("Mant:Dormir", "Hold:Sleep"));
       break;
 
     case STATE_MENU_RECEIVE:
-      oledHeaderBar("RECIBIR / QR");
+      oledHeaderBar(tr("RECIBIR / QR", "RECEIVE / QR"));
       oledDrawCarouselArrows();
       oledDrawQr(26, 32);
       display.setCursor(44, 21);
-      display.print("Direcciones");
+      display.print(tr("Direcciones", "Addresses"));
       display.setCursor(44, 33);
-      display.print("BTC EVM SOL");
-      oledFooterBar("Mant:Elegir", "Clic:Sig");
+      display.print("BTC EVM SOL XRP");
+      oledFooterBar(tr("Mant:Elegir", "Hold:Open"), tr("Clic:Sig", "Clk:Next"));
       break;
 
     case STATE_SELECT_COIN: {
-      oledHeaderBar("ELEGIR ACTIVO");
-      const char* coins[6] = { "Bitcoin (BTC)", "EVM (0x..)", "Solana (SPL)", "XRP (RLUSD)", "Exportar ZPUB", "< Volver" };
+      oledHeaderBar(tr("ELEGIR ACTIVO", "SELECT ASSET"));
+      const char* coins[6] = {
+        "Bitcoin (BTC)",
+        "EVM (0x..)",
+        "Solana (SPL)",
+        "XRP (RLUSD)",
+        tr("Exportar ZPUB", "Export ZPUB"),
+        tr("< Volver", "< Back")
+      };
       int startIdx = receiveCoinOption - 1;
       if (startIdx < 0) startIdx = 0;
       if (startIdx > 3) startIdx = 3;
@@ -3142,7 +3219,7 @@ void renderScreen() {
           display.print(coins[idx]);
         }
       }
-      oledFooterBar("Clic:Mover", "Mant:Abrir");
+      oledFooterBar(tr("Clic:Mover", "Clk:Move"), tr("Mant:Abrir", "Hold:Open"));
       break;
     }
 
@@ -3252,14 +3329,14 @@ void renderScreen() {
       break;
 
     case STATE_PROMPT_BLE:
-      oledHeaderBar("CONECTAR APP");
+      oledHeaderBar(tr("CONECTAR APP", "CONNECT APP"));
       oledDrawCarouselArrows();
       oledDrawBle(28, 32);
       display.setCursor(46, 21);
       display.print("Bluetooth");
       display.setCursor(46, 33);
-      display.print("Firmar/Sync");
-      oledFooterBar("Mant:Activar", "Clic:Sig");
+      display.print(tr("Firmar/Sync", "Sign / Sync"));
+      oledFooterBar(tr("Mant:Activar", "Hold:Enable"), tr("Clic:Sig", "Clk:Next"));
       break;
 
     case STATE_BLE_WAITING: {
@@ -3272,44 +3349,85 @@ void renderScreen() {
         display.fillRoundRect(34, 26, 62, 11, 2, SSD1306_WHITE);
         display.setTextColor(SSD1306_BLACK);
         display.setCursor(38, 28);
-        display.print("CONECTADO");
+        display.print(tr("CONECTADO", "CONNECTED"));
         display.setTextColor(SSD1306_WHITE);
       } else {
         display.setCursor(34, 28);
-        display.print("Buscando app...");
+        display.print(tr("Buscando app...", "Waiting app..."));
       }
       display.setCursor(34, 41);
-      display.print(authActive ? "AUTH 30s: OK!" : "Mant: AUTH 30s");
-      oledFooterBar("Clic:Salir", "Mant:AUTH");
+      display.print(authActive ? "AUTH 30s: OK!" : tr("Mant: AUTH 30s", "Hold: AUTH 30s"));
+      oledFooterBar(tr("Clic:Salir", "Clk:Exit"), tr("Mant:AUTH", "Hold:AUTH"));
+      break;
+    }
+
+    case STATE_MENU_SETTINGS:
+      oledHeaderBar(tr("AJUSTES", "SETTINGS"));
+      oledDrawCarouselArrows();
+      oledDrawKey(26, 32);
+      display.setCursor(44, 21);
+      display.print(tr("Ajustes", "Settings"));
+      display.setCursor(44, 33);
+      display.print(tr("Idioma/Seed", "Lang / Seed"));
+      oledFooterBar(tr("Mant:Abrir", "Hold:Open"), tr("Clic:Home", "Clk:Home"));
+      break;
+
+    case STATE_SETTINGS_MENU: {
+      oledHeaderBar(tr("AJUSTES", "SETTINGS"));
+      const char* opts[4] = {
+        tr("Idioma: ES", "Language: EN"),
+        tr("12 Palabras", "12 Words"),
+        tr("Borrar Wallet", "Wipe Wallet"),
+        tr("< Volver", "< Back")
+      };
+      int startIdx = settingsMenuOption - 1;
+      if (startIdx < 0) startIdx = 0;
+      if (startIdx > 1) startIdx = 1;
+      for (int row = 0; row < 3; row++) {
+        int idx = startIdx + row;
+        int y = 14 + row * 12;
+        if (settingsMenuOption == idx) {
+          display.fillRoundRect(2, y - 1, 124, 11, 2, SSD1306_WHITE);
+          display.setTextColor(SSD1306_BLACK);
+          display.setCursor(6, y + 1);
+          display.print("> ");
+          display.print(opts[idx]);
+          display.setTextColor(SSD1306_WHITE);
+        } else {
+          display.setCursor(14, y + 1);
+          display.print(opts[idx]);
+        }
+      }
+      oledFooterBar(tr("Clic:Mover", "Clk:Move"), tr("Mant:OK", "Hold:OK"));
       break;
     }
 
     case STATE_PROMPT_VIEW_SEED:
-      oledHeaderBar("RESPALDO SEED");
+      oledHeaderBar(tr("RESPALDO SEED", "SEED BACKUP"));
       oledDrawCarouselArrows();
       oledDrawKey(26, 32);
       display.setCursor(44, 21);
-      display.print("12 Palabras");
+      display.print(tr("12 Palabras", "12 Words"));
       display.setCursor(44, 33);
-      display.print("Requiere PIN");
-      oledFooterBar("Mant:Ver", "Clic:Sig");
+      display.print(tr("Requiere PIN", "Requires PIN"));
+      oledFooterBar(tr("Mant:Ver", "Hold:View"), tr("Clic:Sig", "Clk:Next"));
       break;
 
     case STATE_PROMPT_DELETE:
-      oledHeaderBar("RESET FABRICA");
+      oledHeaderBar(tr("RESET FABRICA", "FACTORY RESET"));
       oledDrawCarouselArrows();
       oledDrawTrash(26, 32);
       display.setCursor(44, 21);
-      display.print("Borrar Llave");
+      display.print(tr("Borrar Llave", "Wipe Key"));
       display.setCursor(44, 33);
       display.print("Irreversible");
-      oledFooterBar("Mant:Borrar", "Clic:Home");
+      oledFooterBar(tr("Mant:Borrar", "Hold:Wipe"), tr("Clic:Home", "Clk:Home"));
       break;
 
     case STATE_CONFIRM_DELETE:
-      oledHeaderBar("CONFIRMAR BORRADO");
+      oledHeaderBar(tr("CONFIRMAR BORRADO", "CONFIRM WIPE"));
       display.setCursor(10, 15);
-      display.println("Deseas eliminarla?");
+      display.println(tr("Deseas eliminarla?", "Erase wallet?"));
 
       if (!deleteSelectionIsYes) {
         display.fillRoundRect(16, 27, 44, 20, 3, SSD1306_WHITE);

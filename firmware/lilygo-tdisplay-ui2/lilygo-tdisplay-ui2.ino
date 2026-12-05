@@ -383,6 +383,8 @@ enum WalletState {
   STATE_SHOW_XRP_QR,
   STATE_PROMPT_BLE,
   STATE_BLE_WAITING,
+  STATE_MENU_SETTINGS,
+  STATE_SETTINGS_MENU,
   STATE_PROMPT_VIEW_SEED,
   STATE_INPUT_PIN_FOR_SEED,
   STATE_VIEW_SEED_AUTHORIZED,
@@ -392,6 +394,25 @@ enum WalletState {
   STATE_MC_TX_REVIEW,
   STATE_PSBT_SIGNED_SUCCESS
 };
+
+bool g_langEn = false;
+int settingsMenuOption = 0;
+static inline const char* tr(const char* es, const char* en) {
+  return g_langEn ? en : es;
+}
+static void loadLangPref() {
+  Preferences lp;
+  lp.begin("sivar_cfg", true);
+  g_langEn = lp.getBool("lang_en", false);
+  lp.end();
+}
+static void saveLangPref(bool en) {
+  g_langEn = en;
+  Preferences lp;
+  lp.begin("sivar_cfg", false);
+  lp.putBool("lang_en", en);
+  lp.end();
+}
 
 enum PendingSignType {
   SIGN_NONE = 0,
@@ -674,11 +695,11 @@ void drawKdfProgress(uint32_t done, uint32_t total) {
   if (pct == lastDrawn && pct != 0 && pct != 100) return;
   lastDrawn = pct;
   display.clearDisplay();
-  drawFrameAndHeader("GENERANDO CLAVES", COL_BLUE);
-  drawFontCentered(&FreeSans9pt7b, "PBKDF2 600k - No apagues", 46, COL_GRAY);
+  drawFrameAndHeader(tr("GENERANDO CLAVES", "DERIVING KEYS"), COL_BLUE);
+  drawCenteredText(tr("No apagues el equipo", "Do not power off"), 36, 1, COL_GRAY);
   char pctBuf[12];
   snprintf(pctBuf, sizeof(pctBuf), "%u%%", (unsigned int)pct);
-  drawFontCentered(&FreeSansBold12pt7b, pctBuf, 72, COL_WHITE);
+  drawFontCentered(&FreeSansBold12pt7b, pctBuf, 68, COL_WHITE);
   int barW = (int)((pct * 196) / 100);
   display.drawRoundRect(20, 96, 200, 16, 4, COL_BLUE);
   if (barW > 0) {
@@ -1644,7 +1665,8 @@ void handleIncomingCommand(String cmd, bool fromBle) {
       currentState == STATE_SHOW_ZPUB_QR || currentState == STATE_SHOW_EVM_ADDR ||
       currentState == STATE_SHOW_EVM_QR || currentState == STATE_SHOW_SOL_ADDR ||
       currentState == STATE_SHOW_SOL_QR || currentState == STATE_SHOW_XRP_ADDR ||
-      currentState == STATE_SHOW_XRP_QR || currentState == STATE_PROMPT_BLE ||
+      currentState == STATE_PROMPT_BLE ||
+      currentState == STATE_MENU_SETTINGS || currentState == STATE_SETTINGS_MENU ||
       currentState == STATE_PROMPT_VIEW_SEED || currentState == STATE_PROMPT_DELETE);
     if (!isSafeIdleState) {
       const char* err = (currentZpub.length() == 0) ? "ERROR:NO_WALLET\n" : "ERROR:BUSY_SIGNING\n";
@@ -2008,6 +2030,7 @@ void setup() {
     return;
   }
 
+  loadLangPref();
   if (loadWalletFromNVS()) {
     initBleStack();
     if (currentZpub.length() == 0) {
@@ -2286,7 +2309,7 @@ void handleShortPress() {
     break;
 
   case STATE_PROMPT_BLE:
-    currentState = STATE_PROMPT_VIEW_SEED;
+    currentState = STATE_MENU_SETTINGS;
     break;
 
   case STATE_BLE_WAITING:
@@ -2294,6 +2317,14 @@ void handleShortPress() {
       break;
     stopBle();
     currentState = STATE_READY_HOME;
+    break;
+
+  case STATE_MENU_SETTINGS:
+    currentState = STATE_READY_HOME;
+    break;
+
+  case STATE_SETTINGS_MENU:
+    settingsMenuOption = (settingsMenuOption + 1) % 4;
     break;
 
   case STATE_PROMPT_VIEW_SEED:
@@ -2739,6 +2770,32 @@ void handleLongPress() {
     // No tocar BLE: el loop redibuja BLE_WAITING con "AUTH 30s: ACTIVA!"
     break;
 
+  case STATE_MENU_SETTINGS:
+    settingsMenuOption = 0;
+    currentState = STATE_SETTINGS_MENU;
+    break;
+
+  case STATE_SETTINGS_MENU:
+    if (settingsMenuOption == 0) {
+      saveLangPref(!g_langEn);
+      showToast(tr("IDIOMA", "LANGUAGE"), tr("Espanol activado", "English enabled"), nullptr, COL_GREEN);
+      delay(650);
+      flushButton();
+    } else if (settingsMenuOption == 1) {
+      wantsToViewSeed = true;
+      wantsToDeleteWallet = false;
+      isSigningPSBT = false;
+      currentPinIndex = 0;
+      for (int i = 0; i < 6; i++) pinDigits[i] = 0;
+      currentState = STATE_INPUT_PIN_FOR_SEED;
+    } else if (settingsMenuOption == 2) {
+      deleteSelectionIsYes = false;
+      currentState = STATE_CONFIRM_DELETE;
+    } else {
+      currentState = STATE_READY_HOME;
+    }
+    break;
+
   case STATE_PROMPT_VIEW_SEED:
     wantsToViewSeed = true;
     wantsToDeleteWallet = false;
@@ -3002,6 +3059,14 @@ void handleButton2ShortPress() {
       break;
     stopBle();
     currentState = STATE_READY_HOME;
+    break;
+
+  case STATE_MENU_SETTINGS:
+    currentState = STATE_PROMPT_BLE;
+    break;
+
+  case STATE_SETTINGS_MENU:
+    settingsMenuOption = (settingsMenuOption + 3) % 4;
     break;
 
   case STATE_PROMPT_VIEW_SEED:
@@ -3275,12 +3340,12 @@ void renderScreen() {
 
     case STATE_SET_PIN:
     case STATE_INPUT_PIN_FOR_SEED: {
-      const char* hdr = "INGRESAR PIN";
+      const char* hdr = tr("INGRESAR PIN", "ENTER PIN");
       uint8_t accent = COL_BLUE;
-      if (currentState == STATE_SET_PIN) hdr = "CREAR PIN (6 DIG)";
-      else if (g_pendingSignType == SIGN_SOL_UNLOCK) { hdr = "DESBLOQUEAR SOL"; accent = COL_ACCENT; }
-      else if (isSigningPSBT) { hdr = "FIRMAR CON PIN"; accent = COL_GREEN; }
-      else if (wantsToDeleteWallet) { hdr = "BORRAR WALLET"; accent = COL_RED; }
+      if (currentState == STATE_SET_PIN) hdr = tr("CREAR PIN (6 DIG)", "SET PIN (6 DIG)");
+      else if (g_pendingSignType == SIGN_SOL_UNLOCK) { hdr = tr("DESBLOQUEAR SOL", "UNLOCK SOLANA"); accent = COL_ACCENT; }
+      else if (isSigningPSBT) { hdr = tr("FIRMAR CON PIN", "SIGN WITH PIN"); accent = COL_GREEN; }
+      else if (wantsToDeleteWallet) { hdr = tr("BORRAR WALLET", "WIPE WALLET"); accent = COL_RED; }
       drawFrameAndHeader(hdr, accent);
       uint8_t selBg = (accent == COL_GREEN) ? COL_GREEN_DARK : ((accent == COL_RED) ? COL_RED_DARK : COL_BLUE_DARK);
       for (int i = 0; i < 6; i++) {
@@ -3303,7 +3368,7 @@ void renderScreen() {
         display.setCursor(x + 8, y + 31);
         display.print(dStr);
       }
-      drawDualFooter("Arr:+1 / Mant:OK", selBg, COL_WHITE, "Abj: Atras", COL_BORDER, COL_GRAY);
+      drawDualFooter(tr("Arr:+1 / Mant:OK", "Up:+1 / Hold:OK"), selBg, COL_WHITE, tr("Abj: Atras", "Dn: Back"), COL_BORDER, COL_GRAY);
       break;
     }
 
@@ -3313,33 +3378,40 @@ void renderScreen() {
       display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
       display.drawRoundRect(8, 33, 224, 73, 10, COL_BORDER);
       drawIconShield(36, 69, COL_BLUE);
-      drawFontLeft(&FreeSansBold9pt7b, "Billetera Lista", 64, 54, COL_WHITE);
-      drawBadgePill(64, 61, "ACTIVA", COL_GREEN_DARK, COL_GREEN, COL_GREEN);
-      drawBadgePill(116, 61, g_hasPassphrase ? "25 PALABRAS" : "12 PALABRAS", COL_BLUE_DARK, COL_ACCENT);
+      drawFontLeft(&FreeSansBold9pt7b, tr("Billetera Lista", "Wallet Ready"), 64, 54, COL_WHITE);
+      drawBadgePill(64, 61, tr("ACTIVA", "ACTIVE"), COL_GREEN_DARK, COL_GREEN, COL_GREEN);
+      drawBadgePill(116, 61, g_hasPassphrase ? tr("25 PALABRAS", "25 WORDS") : tr("12 PALABRAS", "12 WORDS"), COL_BLUE_DARK, COL_ACCENT);
       display.setFont(NULL);
       display.setTextSize(1);
       display.setTextColor(COL_GRAY);
       display.setCursor(64, 86);
-      display.print("BTC  |  EVM  |  SOLANA");
-      drawDualFooter("Arr: Menu", COL_BLUE, COL_WHITE, "Mant Abj: Dormir", COL_BORDER, COL_GRAY);
+      display.print("BTC | EVM | SOL | XRP");
+      drawDualFooter(tr("Arr: Menu", "Up: Menu"), COL_BLUE, COL_WHITE, tr("Mant Abj: Dormir", "Hold Dn: Sleep"), COL_BORDER, COL_GRAY);
       break;
     }
 
     case STATE_MENU_RECEIVE:
-      drawFrameAndHeader("RECIBIR / QR", COL_BLUE);
+      drawFrameAndHeader(tr("RECIBIR / QR", "RECEIVE / QR"), COL_BLUE);
       display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
       display.drawRoundRect(8, 33, 224, 73, 10, COL_BORDER);
       drawIconQr(38, 69, COL_ACCENT);
-      drawFontLeft(&FreeSansBold9pt7b, "Direcciones", 68, 56, COL_WHITE);
+      drawFontLeft(&FreeSansBold9pt7b, tr("Direcciones", "Addresses"), 68, 56, COL_WHITE);
       display.setFont(NULL); display.setTextSize(1); display.setTextColor(COL_GRAY);
-      display.setCursor(68, 66); display.print("BTC, EVM, SOL y ZPUB");
-      drawBadgePill(68, 80, "Mant Arr: Elegir", COL_BLUE_DARK, COL_ACCENT);
-      drawDualFooter("Arr: Siguiente", COL_BORDER, COL_WHITE, "Abj: Atras", COL_BORDER, COL_GRAY);
+      display.setCursor(68, 66); display.print("BTC, EVM, SOL, XRP, ZPUB");
+      drawBadgePill(68, 80, tr("Mant Arr: Elegir", "Hold Up: Open"), COL_BLUE_DARK, COL_ACCENT);
+      drawDualFooter(tr("Arr: Siguiente", "Up: Next"), COL_BORDER, COL_WHITE, tr("Abj: Atras", "Dn: Back"), COL_BORDER, COL_GRAY);
       break;
 
     case STATE_SELECT_COIN: {
-      drawFrameAndHeader("ELEGIR ACTIVO", COL_BLUE);
-      const char* coins[6] = { "Bitcoin (BTC)", "EVM (ETH/Base/Pol)", "Solana (SOL/USDC)", "XRP (XRPL/RLUSD)", "Exportar ZPUB (QR)", "< Volver al Inicio" };
+      drawFrameAndHeader(tr("ELEGIR ACTIVO", "SELECT ASSET"), COL_BLUE);
+      const char* coins[6] = {
+        "Bitcoin (BTC)",
+        "EVM (ETH/Base/Pol)",
+        "Solana (SOL/USDC)",
+        "XRP (XRPL/RLUSD)",
+        tr("Exportar ZPUB (QR)", "Export ZPUB (QR)"),
+        tr("< Volver al Inicio", "< Back to Home")
+      };
       // Ventana deslizante de 3 opciones visibles para que respire bien
       int startIdx = receiveCoinOption - 1;
       if (startIdx < 0) startIdx = 0;
@@ -3359,7 +3431,7 @@ void renderScreen() {
           drawFontLeft(&FreeSans9pt7b, coins[idx], 34, baseY, COL_GRAY);
         }
       }
-      drawDualFooter("Mant Arr: Abrir", COL_BLUE, COL_WHITE, "Arr/Abj: Mover", COL_BORDER, COL_GRAY);
+      drawDualFooter(tr("Mant Arr: Abrir", "Hold Up: Open"), COL_BLUE, COL_WHITE, tr("Arr/Abj: Mover", "Up/Dn: Move"), COL_BORDER, COL_GRAY);
       break;
     }
 
@@ -3452,15 +3524,15 @@ void renderScreen() {
       break;
 
     case STATE_PROMPT_BLE:
-      drawFrameAndHeader("CONECTAR APP", COL_BLUE);
+      drawFrameAndHeader(tr("CONECTAR APP", "CONNECT APP"), COL_BLUE);
       display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
       display.drawRoundRect(8, 33, 224, 73, 10, COL_BORDER);
       drawIconBluetooth(38, 69, COL_ACCENT);
       drawFontLeft(&FreeSansBold9pt7b, "Bluetooth BLE", 68, 56, COL_WHITE);
       display.setFont(NULL); display.setTextSize(1); display.setTextColor(COL_GRAY);
-      display.setCursor(68, 66); display.print("Firmar o sincronizar");
-      drawBadgePill(68, 80, "Mant Arr: Activar", COL_BLUE_DARK, COL_ACCENT);
-      drawDualFooter("Arr: Siguiente", COL_BORDER, COL_WHITE, "Abj: Atras", COL_BORDER, COL_GRAY);
+      display.setCursor(68, 66); display.print(tr("Firmar o sincronizar", "Sign or sync wallet"));
+      drawBadgePill(68, 80, tr("Mant Arr: Activar", "Hold Up: Enable"), COL_BLUE_DARK, COL_ACCENT);
+      drawDualFooter(tr("Arr: Siguiente", "Up: Next"), COL_BORDER, COL_WHITE, tr("Abj: Atras", "Dn: Back"), COL_BORDER, COL_GRAY);
       break;
 
     case STATE_BLE_WAITING: {
@@ -3471,53 +3543,96 @@ void renderScreen() {
       display.drawRoundRect(8, 33, 224, 73, 10, bleConnected ? COL_GREEN : COL_BORDER);
       drawIconBluetooth(36, 69, bleConnected ? COL_GREEN : COL_ACCENT);
       drawFontLeft(&FreeSansBold9pt7b, "SIVAR-COLD", 64, 54, COL_WHITE);
-      drawBadgePill(64, 61, bleConnected ? "CONECTADO" : "ESPERANDO...", bleConnected ? COL_GREEN_DARK : COL_BLUE_DARK, bleConnected ? COL_GREEN : COL_ACCENT);
-      drawBadgePill(64, 81, authActive ? "AUTH EXPORT 30s" : "Mant Arr: Exportar", authActive ? COL_GREEN_DARK : COL_BORDER, authActive ? COL_GREEN : COL_GRAY);
-      drawDualFooter("Mant: AUTH 30s", COL_BLUE_DARK, COL_ACCENT, "Arr/Abj: Salir", COL_BORDER, COL_GRAY);
+      drawBadgePill(64, 61, bleConnected ? tr("CONECTADO", "CONNECTED") : tr("ESPERANDO...", "WAITING..."), bleConnected ? COL_GREEN_DARK : COL_BLUE_DARK, bleConnected ? COL_GREEN : COL_ACCENT);
+      drawBadgePill(64, 81, authActive ? "AUTH EXPORT 30s" : tr("Mant Arr: Exportar", "Hold Up: Export"), authActive ? COL_GREEN_DARK : COL_BORDER, authActive ? COL_GREEN : COL_GRAY);
+      drawDualFooter("Mant: AUTH 30s", COL_BLUE_DARK, COL_ACCENT, tr("Arr/Abj: Salir", "Up/Dn: Exit"), COL_BORDER, COL_GRAY);
+      break;
+    }
+
+    case STATE_MENU_SETTINGS:
+      drawFrameAndHeader(tr("AJUSTES", "SETTINGS"), COL_BLUE);
+      display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
+      display.drawRoundRect(8, 33, 224, 73, 10, COL_BORDER);
+      drawIconKey(38, 69, COL_ACCENT);
+      drawFontLeft(&FreeSansBold9pt7b, tr("Configuracion", "Configuration"), 68, 56, COL_WHITE);
+      display.setFont(NULL); display.setTextSize(1); display.setTextColor(COL_GRAY);
+      display.setCursor(68, 66); display.print(tr("Idioma, Seed y Borrar", "Language, Seed & Wipe"));
+      drawBadgePill(68, 80, tr("Mant Arr: Abrir", "Hold Up: Open"), COL_BLUE_DARK, COL_ACCENT);
+      drawDualFooter(tr("Arr: Inicio", "Up: Home"), COL_BORDER, COL_WHITE, tr("Abj: Atras", "Dn: Back"), COL_BORDER, COL_GRAY);
+      break;
+
+    case STATE_SETTINGS_MENU: {
+      drawFrameAndHeader(tr("AJUSTES", "SETTINGS"), COL_BLUE);
+      const char* opts[4] = {
+        tr("Idioma: Espanol", "Language: English"),
+        tr("Ver 12 Palabras", "View 12 Words"),
+        tr("Borrar Wallet", "Wipe Wallet"),
+        tr("< Volver al Inicio", "< Back to Home")
+      };
+      int startIdx = settingsMenuOption - 1;
+      if (startIdx < 0) startIdx = 0;
+      if (startIdx > 1) startIdx = 1;
+      for (int row = 0; row < 3; row++) {
+        int idx = startIdx + row;
+        int boxY = 33 + row * 25;
+        int baseY = boxY + 16;
+        bool isWipe = (idx == 2);
+        if (settingsMenuOption == idx) {
+          display.fillRoundRect(10, boxY, 220, 22, 6, isWipe ? COL_RED_DARK : COL_BLUE_DARK);
+          display.drawRoundRect(10, boxY, 220, 22, 6, isWipe ? COL_RED : COL_BLUE);
+          display.fillCircle(22, boxY + 11, 3, isWipe ? COL_RED : COL_ACCENT);
+          drawFontLeft(&FreeSansBold9pt7b, opts[idx], 34, baseY, COL_WHITE);
+        } else {
+          display.fillRoundRect(10, boxY, 220, 22, 6, COL_CARD);
+          display.drawRoundRect(10, boxY, 220, 22, 6, COL_BORDER);
+          drawFontLeft(&FreeSans9pt7b, opts[idx], 34, baseY, isWipe ? COL_RED : COL_GRAY);
+        }
+      }
+      drawDualFooter(tr("Mant Arr: Elegir", "Hold Up: Select"), COL_BLUE, COL_WHITE, tr("Arr/Abj: Mover", "Up/Dn: Move"), COL_BORDER, COL_GRAY);
       break;
     }
 
     case STATE_PROMPT_VIEW_SEED:
-      drawFrameAndHeader("RESPALDO SEED", COL_BLUE);
+      drawFrameAndHeader(tr("RESPALDO SEED", "SEED BACKUP"), COL_BLUE);
       display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
       display.drawRoundRect(8, 33, 224, 73, 10, COL_BORDER);
       drawIconKey(38, 69, COL_ACCENT);
-      drawFontLeft(&FreeSansBold9pt7b, "Ver 12 Palabras", 68, 56, COL_WHITE);
+      drawFontLeft(&FreeSansBold9pt7b, tr("Ver 12 Palabras", "View 12 Words"), 68, 56, COL_WHITE);
       display.setFont(NULL); display.setTextSize(1); display.setTextColor(COL_GRAY);
-      display.setCursor(68, 66); display.print("Protegido con tu PIN");
-      drawBadgePill(68, 80, "Mant Arr: Poner PIN", COL_BLUE_DARK, COL_ACCENT);
-      drawDualFooter("Arr: Siguiente", COL_BORDER, COL_WHITE, "Abj: Atras", COL_BORDER, COL_GRAY);
+      display.setCursor(68, 66); display.print(tr("Protegido con tu PIN", "Protected by your PIN"));
+      drawBadgePill(68, 80, tr("Mant Arr: Poner PIN", "Hold Up: Enter PIN"), COL_BLUE_DARK, COL_ACCENT);
+      drawDualFooter(tr("Arr: Siguiente", "Up: Next"), COL_BORDER, COL_WHITE, tr("Abj: Atras", "Dn: Back"), COL_BORDER, COL_GRAY);
       break;
 
     case STATE_PROMPT_DELETE:
-      drawFrameAndHeader("RESET FABRICA", COL_RED);
+      drawFrameAndHeader(tr("RESET FABRICA", "FACTORY RESET"), COL_RED);
       display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
       display.drawRoundRect(8, 33, 224, 73, 10, COL_RED_DARK);
       drawIconTrash(38, 69);
-      drawFontLeft(&FreeSansBold9pt7b, "Borrar Wallet", 68, 56, COL_WHITE);
+      drawFontLeft(&FreeSansBold9pt7b, tr("Borrar Wallet", "Wipe Wallet"), 68, 56, COL_WHITE);
       display.setFont(NULL); display.setTextSize(1); display.setTextColor(COL_GRAY);
-      display.setCursor(68, 66); display.print("Elimina llave del chip");
-      drawBadgePill(68, 80, "Mant Arr: Borrar", COL_RED_DARK, COL_RED);
-      drawDualFooter("Arr: Inicio", COL_BORDER, COL_WHITE, "Abj: Atras", COL_BORDER, COL_GRAY);
+      display.setCursor(68, 66); display.print(tr("Elimina llave del chip", "Erases key from chip"));
+      drawBadgePill(68, 80, tr("Mant Arr: Borrar", "Hold Up: Wipe"), COL_RED_DARK, COL_RED);
+      drawDualFooter(tr("Arr: Inicio", "Up: Home"), COL_BORDER, COL_WHITE, tr("Abj: Atras", "Dn: Back"), COL_BORDER, COL_GRAY);
       break;
 
     case STATE_CONFIRM_DELETE:
-      drawFrameAndHeader("CONFIRMAR BORRADO", COL_RED);
-      drawFontCentered(&FreeSans9pt7b, "Deseas eliminarla?", 46, COL_WHITE);
+      drawFrameAndHeader(tr("CONFIRMAR BORRADO", "CONFIRM WIPE"), COL_RED);
+      drawFontCentered(&FreeSans9pt7b, tr("Deseas eliminarla?", "Erase this wallet?"), 46, COL_WHITE);
       display.setFont(&FreeSansBold12pt7b);
       display.setTextSize(1);
       if (!deleteSelectionIsYes) {
         display.fillRoundRect(28, 62, 82, 38, 6, COL_BLUE);
         display.setTextColor(COL_WHITE); display.setCursor(50, 88); display.print("NO");
         display.drawRoundRect(130, 62, 82, 38, 6, COL_GRAY);
-        display.setTextColor(COL_GRAY);  display.setCursor(159, 88); display.print("SI");
+        display.setTextColor(COL_GRAY);  display.setCursor(150, 88); display.print(tr("SI", "YES"));
       } else {
         display.drawRoundRect(28, 62, 82, 38, 6, COL_GRAY);
         display.setTextColor(COL_GRAY);  display.setCursor(50, 88); display.print("NO");
         display.fillRoundRect(130, 62, 82, 38, 6, COL_RED);
-        display.setTextColor(COL_WHITE); display.setCursor(159, 88); display.print("SI");
+        display.setTextColor(COL_WHITE); display.setCursor(150, 88); display.print(tr("SI", "YES"));
       }
-      drawFooterHint("Arr: Cambiar / Mant: OK", COL_RED);
+      drawFooterHint(tr("Arr: Cambiar / Mant: OK", "Up: Toggle / Hold: OK"), COL_RED);
       break;
 
     case STATE_PSBT_REVIEW: {
