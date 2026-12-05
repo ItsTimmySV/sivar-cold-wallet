@@ -256,6 +256,7 @@ bool g_hasMasterFingerprint = false;
 uint64_t g_allowedZpubUntil = 0;
 bool isSigningPassphrase = false;
 bool g_hasPassphrase = false;
+WalletState pendingUnlockReturnState = STATE_READY_HOME;
 
 // PSBT y Firma de Transacciones
 struct ExternalPaymentDest {
@@ -1915,27 +1916,27 @@ void handleShortPress() {
       break;
 
     case STATE_SHOW_EVM_ADDR:
-      currentState = STATE_SHOW_EVM_QR;
+      if (currentEvmAddress.length() > 0) currentState = STATE_SHOW_EVM_QR;
       break;
 
     case STATE_SHOW_EVM_QR:
-      currentState = STATE_SELECT_COIN;
+      currentState = STATE_SHOW_EVM_ADDR;
       break;
 
     case STATE_SHOW_SOL_ADDR:
-      currentState = STATE_SHOW_SOL_QR;
+      if (currentSolAddress.length() > 0) currentState = STATE_SHOW_SOL_QR;
       break;
 
     case STATE_SHOW_SOL_QR:
-      currentState = STATE_SELECT_COIN;
+      currentState = STATE_SHOW_SOL_ADDR;
       break;
 
     case STATE_SHOW_XRP_ADDR:
-      currentState = STATE_SHOW_XRP_QR;
+      if (currentXrpAddress.length() > 0) currentState = STATE_SHOW_XRP_QR;
       break;
 
     case STATE_SHOW_XRP_QR:
-      currentState = STATE_SELECT_COIN;
+      currentState = STATE_SHOW_XRP_ADDR;
       break;
 
     case STATE_PROMPT_BLE:
@@ -2239,6 +2240,24 @@ void handleLongPress() {
           g_inputBufferLen = 0;
           isSigningPassphrase = false;
 
+          if (pendingUnlockReturnState != STATE_READY_HOME) {
+            WalletState ret = pendingUnlockReturnState;
+            pendingUnlockReturnState = STATE_READY_HOME;
+            display.clearDisplay();
+            display.drawRect(0, 0, 128, 64, SSD1306_WHITE);
+            display.setCursor(14, 18);
+            display.println("DERIVANDO LLAVES...");
+            display.setCursor(10, 36);
+            display.println("Actualizando cuenta");
+            display.display();
+            deriveWalletKeys();
+            clearSecretsRAM();
+            currentState = ret;
+            flushButton();
+            renderScreen();
+            return;
+          }
+
           display.clearDisplay();
           display.drawRect(0, 0, 128, 64, SSD1306_WHITE);
           display.setCursor(14, 18);
@@ -2330,11 +2349,11 @@ void handleLongPress() {
         derivePublicAddress();
         currentState = STATE_SHOW_ADDRESS;
       } else if (receiveCoinOption == 1) {
-        if (currentEvmAddress.length() > 0) currentState = STATE_SHOW_EVM_ADDR;
+        currentState = STATE_SHOW_EVM_ADDR;
       } else if (receiveCoinOption == 2) {
-        if (currentSolAddress.length() > 0) currentState = STATE_SHOW_SOL_ADDR;
+        currentState = STATE_SHOW_SOL_ADDR;
       } else if (receiveCoinOption == 3) {
-        if (currentXrpAddress.length() > 0) currentState = STATE_SHOW_XRP_ADDR;
+        currentState = STATE_SHOW_XRP_ADDR;
       } else if (receiveCoinOption == 4) {
         display.clearDisplay();
         display.setCursor(16, 26);
@@ -2360,10 +2379,26 @@ void handleLongPress() {
       break;
 
     case STATE_SHOW_EVM_ADDR:
-    case STATE_SHOW_EVM_QR:
     case STATE_SHOW_SOL_ADDR:
+    case STATE_SHOW_XRP_ADDR: {
+      bool needsPin = (currentState == STATE_SHOW_EVM_ADDR && currentEvmAddress.length() == 0) ||
+                      (currentState == STATE_SHOW_SOL_ADDR && currentSolAddress.length() == 0) ||
+                      (currentState == STATE_SHOW_XRP_ADDR && currentXrpAddress.length() == 0);
+      if (needsPin) {
+        pendingUnlockReturnState = currentState;
+        wantsToViewSeed = false;
+        wantsToDeleteWallet = false;
+        isSigningPSBT = false;
+        currentPinIndex = 0;
+        for (int i = 0; i < 6; i++) pinDigits[i] = 0;
+        currentState = STATE_INPUT_PIN_FOR_SEED;
+      }
+      // No autorizar ZPUB desde direcciones individuales
+      break;
+    }
+
+    case STATE_SHOW_EVM_QR:
     case STATE_SHOW_SOL_QR:
-    case STATE_SHOW_XRP_ADDR:
     case STATE_SHOW_XRP_QR:
       // No autorizar ZPUB desde direcciones individuales
       break;
@@ -2575,11 +2610,37 @@ void handleLongPress() {
             wantsToViewSeed = false;
             mnemonicPage = 0;
             currentState = STATE_VIEW_SEED_AUTHORIZED;
+          } else if (pendingUnlockReturnState != STATE_READY_HOME) {
+            prefs.begin("bip39_sec", true);
+            bool hasPass = prefs.getBool("has_pass", false);
+            prefs.end();
+            if (hasPass && strlen(g_passphrase) == 0) {
+              isSigningPassphrase = true;
+              secureZero(g_inputBuffer, sizeof(g_inputBuffer));
+              g_inputBufferLen = 0;
+              charIndex = 0;
+              currentState = STATE_INPUT_PASSPHRASE;
+              display.clearDisplay();
+              display.drawRect(0, 0, 128, 64, SSD1306_WHITE);
+              display.setCursor(14, 18);
+              display.println("PASSPHRASE BIP-39");
+              display.setCursor(10, 36);
+              display.println("Ingresa tu frase");
+              display.display();
+              delay(1200);
+              flushButton();
+              renderScreen();
+              return;
+            }
+            clearSecretsRAM();
+            currentState = pendingUnlockReturnState;
+            pendingUnlockReturnState = STATE_READY_HOME;
           } else {
             clearSecretsRAM();
             currentState = STATE_READY_HOME;
           }
         } else {
+          pendingUnlockReturnState = STATE_READY_HOME;
           prefs.begin("bip39_sec", true);
           int attempts = prefs.getInt("failed_attempts", 0);
           prefs.end();
@@ -3121,12 +3182,20 @@ void renderScreen() {
 
     case STATE_SHOW_EVM_ADDR:
       oledHeaderBar("EVM (0x..)");
-      display.setCursor(0, 16);
-      display.println(currentEvmAddress.substring(0, 21));
-      display.println(currentEvmAddress.substring(21));
-      display.setCursor(0, 40);
-      display.print("ETH/BASE/ARB/POL/BSC");
-      oledFooterBar("Clic:Ver QR", "B2:Volver");
+      if (currentEvmAddress.length() > 0) {
+        display.setCursor(0, 16);
+        display.println(currentEvmAddress.substring(0, 21));
+        display.println(currentEvmAddress.substring(21));
+        display.setCursor(0, 40);
+        display.print("ETH/BASE/ARB/POL/BSC");
+        oledFooterBar("Clic:Ver QR", "B2:Volver");
+      } else {
+        display.setCursor(4, 20);
+        display.println("Desbloquea con PIN");
+        display.setCursor(4, 32);
+        display.println("para activar EVM.");
+        oledFooterBar("Mant:PIN", "B2:Volver");
+      }
       break;
 
     case STATE_SHOW_EVM_QR:
@@ -3135,15 +3204,23 @@ void renderScreen() {
 
     case STATE_SHOW_SOL_ADDR:
       oledHeaderBar("SOLANA (SPL)");
-      display.setCursor(0, 15);
-      display.println(currentSolAddress.substring(0, 21));
-      if (currentSolAddress.length() > 21) {
-        display.println(currentSolAddress.substring(21, min((int)currentSolAddress.length(), 42)));
+      if (currentSolAddress.length() > 0) {
+        display.setCursor(0, 15);
+        display.println(currentSolAddress.substring(0, 21));
+        if (currentSolAddress.length() > 21) {
+          display.println(currentSolAddress.substring(21, min((int)currentSolAddress.length(), 42)));
+        }
+        if (currentSolAddress.length() > 42) {
+          display.println(currentSolAddress.substring(42));
+        }
+        oledFooterBar("Clic:Ver QR", "B2:Volver");
+      } else {
+        display.setCursor(4, 20);
+        display.println("Desbloquea con PIN");
+        display.setCursor(4, 32);
+        display.println("para activar SOL.");
+        oledFooterBar("Mant:PIN", "B2:Volver");
       }
-      if (currentSolAddress.length() > 42) {
-        display.println(currentSolAddress.substring(42));
-      }
-      oledFooterBar("Clic:Ver QR", "B2:Volver");
       break;
 
     case STATE_SHOW_SOL_QR:
@@ -3152,14 +3229,22 @@ void renderScreen() {
 
     case STATE_SHOW_XRP_ADDR:
       oledHeaderBar("XRP (RLUSD)");
-      display.setCursor(0, 15);
-      display.println(currentXrpAddress.substring(0, min((int)currentXrpAddress.length(), 21)));
-      if (currentXrpAddress.length() > 21) {
-        display.println(currentXrpAddress.substring(21));
+      if (currentXrpAddress.length() > 0) {
+        display.setCursor(0, 15);
+        display.println(currentXrpAddress.substring(0, min((int)currentXrpAddress.length(), 21)));
+        if (currentXrpAddress.length() > 21) {
+          display.println(currentXrpAddress.substring(21));
+        }
+        display.setCursor(0, 40);
+        display.print("XRP Ledger (r..)");
+        oledFooterBar("Clic:Ver QR", "B2:Volver");
+      } else {
+        display.setCursor(4, 20);
+        display.println("Desbloquea con PIN");
+        display.setCursor(4, 32);
+        display.println("para activar XRP.");
+        oledFooterBar("Mant:PIN", "B2:Volver");
       }
-      display.setCursor(0, 40);
-      display.print("XRP Ledger (r..)");
-      oledFooterBar("Clic:Ver QR", "B2:Volver");
       break;
 
     case STATE_SHOW_XRP_QR:
