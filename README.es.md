@@ -53,7 +53,7 @@ El repositorio incluye **dos diseños de interfaz** con exactamente la misma cri
 ## Cómo funciona
 
 1. **Generación de semilla 100% offline:** Crea una semilla BIP-39 de 12 palabras con el generador de entropía de hardware (TRNG) del ESP32, **entropía física con dados (D6)**, o importa una semilla existente desde los botones físicos.
-2. **Almacenamiento cifrado:** La semilla se cifra en NVS con **AES-256-GCM** usando una clave derivada de tu **PIN de 6 dígitos** con **600,000 iteraciones de PBKDF2-HMAC-SHA256** (~3.5 s por intento para frenar fuerza bruta).
+2. **Almacenamiento cifrado:** La semilla se cifra en NVS con **AES-256-CTR + HMAC-SHA256 (Encrypt-then-MAC)** usando claves derivadas de tu **PIN de 6 dígitos** con **600,000 iteraciones de PBKDF2-HMAC-SHA256** (~3.5 s por intento para frenar fuerza bruta).
 3. **Modo Watch-Only:** Exportas solo llaves/direcciones públicas (`zpub`, `0x...`, Solana, `r...` XRP) por QR o BLE previa autorización física (**`AUTH EXPORT 30s`**). La app nunca ve tus llaves privadas.
 4. **Firma fría verificada en pantalla:**
    - La app arma la transacción sin firmar y la envía por **BLE** o **USB Serial**.
@@ -87,7 +87,7 @@ El repositorio incluye **dos diseños de interfaz** con exactamente la misma cri
 - **Entropía física con dados (D6):** Genera tu propia aleatoriedad sin depender del RNG del chip.
 
 ### Desventajas y limitaciones reales
-- **Sin chip *Secure Element* dedicado (EAL5+/EAL6+):** El ESP32 es un microcontrolador de propósito general. Aunque la flash está cifrada con AES-256-GCM + 600,000 rondas PBKDF2, un atacante con acceso físico prolongado y equipo de laboratorio podría extraer la flash e intentar fuerza bruta sobre un PIN débil. **Mitigación integrada:** Sivar Cold **exige de forma obligatoria una Passphrase BIP-39 (mínimo 8 caracteres)** que nunca se guarda en el chip, por lo que extraer la flash por sí sola no permite recuperar tu billetera real.
+- **Sin chip *Secure Element* dedicado (EAL5+/EAL6+):** El ESP32 es un microcontrolador de propósito general. Aunque la flash está cifrada con **AES-256-CTR + HMAC-SHA256** + 600,000 rondas PBKDF2, un atacante con acceso físico prolongado y equipo de laboratorio podría extraer la flash e intentar fuerza bruta sobre un PIN débil. **Mitigación integrada:** Sivar Cold **exige de forma obligatoria una Passphrase BIP-39 (mínimo 8 caracteres)** que nunca se guarda en el chip, por lo que extraer la flash por sí sola no permite recuperar tu billetera real. Consulta [SECURITY.md](./SECURITY.md) para ver el modelo de amenazas completo y los tests/fuzzers automáticos.
 - **Sin auditoría externa formal todavía:** Abierto a revisión comunitaria, pero aún sin auditoría pagada de terceros.
 - **Sin contratos inteligentes arbitrarios (DeFi):** Por diseño anti blind-signing, solo firma envíos directos de BTC, nativos EVM, SOL y USDC/USDT verificados.
 - **Requiere flasheo inicial por USB** si armas tu propia placa DIY.

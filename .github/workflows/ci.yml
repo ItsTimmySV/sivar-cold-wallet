@@ -1,0 +1,33 @@
+name: Security Tests & Parser Fuzzing
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  parsers-and-fuzzing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify shared sivar_multichain.h header sync across all 4 firmware targets
+        run: |
+          diff -u firmware/lilygo-tdisplay-ui2/sivar_multichain.h firmware/esp32-oled-ui2/sivar_multichain.h
+          diff -u firmware/lilygo-tdisplay-ui2/sivar_multichain.h firmware/lilygo-tdisplay-v1/sivar_multichain.h
+          diff -u firmware/lilygo-tdisplay-ui2/sivar_multichain.h firmware/esp32-oled-v1/sivar_multichain.h
+
+      - name: Build & run C++ unit tests (ASan + UBSan)
+        run: |
+          g++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -Itests/mbedtls_shim -Ifirmware/lilygo-tdisplay-ui2 \
+            tests/test_parsers.cpp -lcrypto -o /tmp/test_parsers
+          /tmp/test_parsers
+
+      - name: Build & run libFuzzer campaign against EVM, Solana & XRPL parsers (ASan + UBSan)
+        run: |
+          clang++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+            -Itests/mbedtls_shim -Ifirmware/lilygo-tdisplay-ui2 \
+            tests/fuzz_parsers.cpp -lcrypto -o /tmp/fuzz_parsers
+          /tmp/fuzz_parsers -max_total_time=15 -max_len=1024

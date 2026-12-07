@@ -53,7 +53,7 @@ This repository provides **two UI versions** sharing the exact same cryptography
 ## How It Works
 
 1. **100% Offline Seed Generation:** Create a 12-word BIP-39 wallet using the ESP32 hardware TRNG, **physical D6 dice rolls**, or import an existing mnemonic directly via the physical buttons.
-2. **Encrypted NVS Storage:** The mnemonic is encrypted in flash using **AES-256-GCM** with a key derived from your **6-digit PIN** via **600,000 iterations of PBKDF2-HMAC-SHA256** (~3.5 s per attempt to slow down brute-force attacks).
+2. **Encrypted NVS Storage:** The mnemonic is encrypted in flash using **AES-256-CTR + HMAC-SHA256 (Encrypt-then-MAC)** with keys derived from your **6-digit PIN** via **600,000 iterations of PBKDF2-HMAC-SHA256** (~3.5 s per attempt to slow down brute-force attacks).
 3. **Watch-Only Companion Mode:** Export only public keys/addresses (`zpub`, `0x...`, Solana, `r...` XRP) via QR or BLE after explicit physical approval (**`AUTH EXPORT 30s`**). The companion app never touches private keys.
 4. **Verified Cold Signing:**
    - The companion app builds an unsigned transaction and sends it over **BLE** or **USB Serial**.
@@ -87,7 +87,7 @@ This repository provides **two UI versions** sharing the exact same cryptography
 - **Verifiable Dice Entropy (D6):** Generate your own randomness physically without blindly trusting the chip's RNG.
 
 ### Cons & Real Limitations
-- **No Dedicated Secure Element (EAL5+/EAL6+):** The ESP32 is a general-purpose MCU. While flash is encrypted with AES-256-GCM + 600,000 PBKDF2 rounds, a sophisticated attacker with prolonged physical access and lab hardware could dump flash and attempt to brute-force a weak PIN. **Built-in mitigation:** Sivar Cold **enforces a mandatory BIP-39 Passphrase (minimum 8 characters)** that is never stored on the chip, so a flash dump alone cannot recover your real wallet.
+- **No Dedicated Secure Element (EAL5+/EAL6+):** The ESP32 is a general-purpose MCU. While flash is encrypted with **AES-256-CTR + HMAC-SHA256** + 600,000 PBKDF2 rounds, a sophisticated attacker with prolonged physical access and lab hardware could dump flash and attempt to brute-force a weak PIN. **Built-in mitigation:** Sivar Cold **enforces a mandatory BIP-39 Passphrase (minimum 8 characters)** that is never stored on the chip, so a flash dump alone cannot recover your real wallet. See [SECURITY.md](./SECURITY.md) for the full threat model and CI fuzzing tests.
 - **No Formal Third-Party Audit Yet:** Open for community review, but not yet formally audited by an external security firm.
 - **No Arbitrary Smart Contracts (DeFi):** By design (anti-blind-signing), only direct transfers of BTC, native EVM assets, SOL, and verified USDC/USDT are supported.
 - **Initial USB Flash Required** if building your own DIY board.
