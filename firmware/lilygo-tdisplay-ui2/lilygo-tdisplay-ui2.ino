@@ -1,3 +1,4 @@
+#define SIVAR_FW_VERSION "1.3.2"
 #include "esp_bt.h"
 #include "soc/rtc_cntl_reg.h"
 #include "soc/soc.h"
@@ -1432,6 +1433,13 @@ void handleIncomingCommand(String cmd, bool fromBle) {
       sendBleData("PONG\n");
     else
       Serial.println("PONG");
+    return;
+  }
+
+  if (cmd.equalsIgnoreCase("GET_VERSION")) {
+    String vResp = String("VERSION:") + SIVAR_FW_VERSION + "\n";
+    if (fromBle) sendBleData(vResp.c_str());
+    else Serial.print(vResp);
     return;
   }
   // Hardening: Bloqueo estricto de activación remota de BLE. Requiere
@@ -3550,7 +3558,7 @@ void renderScreen() {
     }
 
     case STATE_MENU_SETTINGS:
-      drawFrameAndHeader(tr("AJUSTES", "SETTINGS"), COL_BLUE);
+      drawFrameAndHeader(tr("AJUSTES v" SIVAR_FW_VERSION, "SETTINGS v" SIVAR_FW_VERSION), COL_BLUE);
       display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
       display.drawRoundRect(8, 33, 224, 73, 10, COL_BORDER);
       drawIconKey(38, 69, COL_ACCENT);
@@ -3562,7 +3570,7 @@ void renderScreen() {
       break;
 
     case STATE_SETTINGS_MENU: {
-      drawFrameAndHeader(tr("AJUSTES", "SETTINGS"), COL_BLUE);
+      drawFrameAndHeader(tr("AJUSTES v" SIVAR_FW_VERSION, "SETTINGS v" SIVAR_FW_VERSION), COL_BLUE);
       const char* opts[4] = {
         tr("Idioma: Espanol", "Language: English"),
         tr("Ver 12 Palabras", "View 12 Words"),

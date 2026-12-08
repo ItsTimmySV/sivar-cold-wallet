@@ -1,3 +1,4 @@
+#define SIVAR_FW_VERSION "1.3.2"
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
@@ -1116,6 +1117,13 @@ void handleIncomingCommand(String cmd, bool fromBle) {
   if (cmd.equalsIgnoreCase("PING")) {
     if (fromBle) sendBleData("PONG\n");
     else Serial.println("PONG");
+    return;
+  }
+
+  if (cmd.equalsIgnoreCase("GET_VERSION")) {
+    String vResp = String("VERSION:") + SIVAR_FW_VERSION + "\n";
+    if (fromBle) sendBleData(vResp.c_str());
+    else Serial.print(vResp);
     return;
   }
   // Hardening: Bloqueo estricto de activación remota de BLE. Requiere confirmación física en el botón.
@@ -3362,7 +3370,7 @@ void renderScreen() {
     }
 
     case STATE_MENU_SETTINGS:
-      oledHeaderBar(tr("AJUSTES", "SETTINGS"));
+      oledHeaderBar(tr("AJUSTES v" SIVAR_FW_VERSION, "SETTINGS v" SIVAR_FW_VERSION));
       oledDrawCarouselArrows();
       oledDrawKey(26, 32);
       display.setCursor(44, 21);
@@ -3373,7 +3381,7 @@ void renderScreen() {
       break;
 
     case STATE_SETTINGS_MENU: {
-      oledHeaderBar(tr("AJUSTES", "SETTINGS"));
+      oledHeaderBar(tr("AJUSTES v" SIVAR_FW_VERSION, "SETTINGS v" SIVAR_FW_VERSION));
       const char* opts[4] = {
         tr("Idioma: ES", "Language: EN"),
         tr("12 Palabras", "12 Words"),
