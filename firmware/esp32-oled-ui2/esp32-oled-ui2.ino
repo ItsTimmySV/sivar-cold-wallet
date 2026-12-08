@@ -3192,10 +3192,12 @@ void renderScreen() {
       oledHeaderBar(tr("RECIBIR / QR", "RECEIVE / QR"));
       oledDrawCarouselArrows();
       oledDrawQr(26, 32);
-      display.setCursor(44, 21);
+      display.setCursor(44, 17);
       display.print(tr("Direcciones", "Addresses"));
-      display.setCursor(44, 33);
-      display.print("BTC EVM SOL XRP");
+      display.setCursor(44, 28);
+      display.print("BTC EVM SOL");
+      display.setCursor(44, 39);
+      display.print("XRP & ZPUB");
       oledFooterBar(tr("Mant:Elegir", "Hold:Open"), tr("Clic:Sig", "Clk:Next"));
       break;
 
