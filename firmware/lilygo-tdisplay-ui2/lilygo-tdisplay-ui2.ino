@@ -149,16 +149,18 @@ static void updateBatteryReading(bool force = false) {
   g_lastBatReadMs = now;
 
   pinMode(BAT_ADC_EN, OUTPUT);
+  analogSetPinAttenuation(BAT_ADC_PIN, ADC_11db);
   digitalWrite(BAT_ADC_EN, HIGH);
-  delay(5);
+  delay(35); // >= 7*RC (50k * 0.1uF = 5ms) para estabilizar divisor 100k/100k
+  (void)analogReadMilliVolts(BAT_ADC_PIN); // descartar 1ra muestra
   uint32_t sumMv = 0;
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 16; i++) {
     sumMv += analogReadMilliVolts(BAT_ADC_PIN);
   }
   digitalWrite(BAT_ADC_EN, LOW);
 
   // Divisor 1:1 (100k / 100k) -> multiplicar x2
-  float v = ((float)sumMv / 8.0f) * 2.0f / 1000.0f;
+  float v = ((float)sumMv / 16.0f) * 2.0f / 1000.0f;
   g_batVoltage = v;
   // En LilyGO T-Display, con USB-C conectado el riel sube por encima de 4.30V
   g_batCharging = (v >= 4.30f);
@@ -3562,9 +3564,13 @@ void renderScreen() {
       display.fillRoundRect(8, 33, 224, 73, 10, COL_CARD);
       display.drawRoundRect(8, 33, 224, 73, 10, COL_BORDER);
       drawIconKey(38, 69, COL_ACCENT);
-      drawFontLeft(&FreeSansBold9pt7b, tr("Configuracion", "Configuration"), 68, 56, COL_WHITE);
+      drawFontLeft(&FreeSansBold9pt7b, tr("Configuracion", "Configuration"), 68, 54, COL_WHITE);
       display.setFont(NULL); display.setTextSize(1); display.setTextColor(COL_GRAY);
-      display.setCursor(68, 66); display.print(tr("Idioma, Seed y Borrar", "Language, Seed & Wipe"));
+      {
+        char batBuf[28];
+        snprintf(batBuf, sizeof(batBuf), "Bat: %.2fV%s", g_batVoltage, g_batCharging ? " (USB)" : "");
+        display.setCursor(68, 64); display.print(batBuf);
+      }
       drawBadgePill(68, 80, tr("Mant Arr: Abrir", "Hold Up: Open"), COL_BLUE_DARK, COL_ACCENT);
       drawDualFooter(tr("Arr: Inicio", "Up: Home"), COL_BORDER, COL_WHITE, tr("Abj: Atras", "Dn: Back"), COL_BORDER, COL_GRAY);
       break;
