@@ -2209,15 +2209,19 @@ void loop() {
     }
   }
 
-  // Refresco periódico del indicador de batería en pantallas de inicio (detecta USB/carga en vivo)
-  if (currentState == STATE_READY_HOME || currentState == STATE_NO_WALLET) {
+  // Refresco periódico del indicador de batería en pantallas de menú (detecta USB/carga en vivo)
+  if (currentState == STATE_READY_HOME || currentState == STATE_NO_WALLET ||
+      currentState == STATE_MENU_RECEIVE || currentState == STATE_MENU_SETTINGS ||
+      currentState == STATE_SETTINGS_MENU || currentState == STATE_BLE_WAITING) {
     static unsigned long lastBatUiMs = 0;
-    if (millis() - lastBatUiMs >= 6000) {
+    if (millis() - lastBatUiMs >= 2000) {
       lastBatUiMs = millis();
       bool prevChg = g_batCharging;
       uint8_t prevBars = g_batBars;
+      float prevVolt = g_batVoltage;
       updateBatteryReading(true);
-      if (g_batCharging != prevChg || g_batBars != prevBars) {
+      bool voltChanged = (currentState == STATE_MENU_SETTINGS) && (fabsf(g_batVoltage - prevVolt) >= 0.02f);
+      if (g_batCharging != prevChg || g_batBars != prevBars || voltChanged) {
         renderScreen();
       }
     }
@@ -3568,7 +3572,14 @@ void renderScreen() {
       display.setFont(NULL); display.setTextSize(1); display.setTextColor(COL_GRAY);
       {
         char batBuf[28];
-        snprintf(batBuf, sizeof(batBuf), "Bat: %.2fV%s", g_batVoltage, g_batCharging ? " (USB)" : "");
+        if (g_batCharging) {
+          snprintf(batBuf, sizeof(batBuf), "USB: %.2fV (CHG)", g_batVoltage);
+        } else {
+          int pct = (int)((g_batVoltage - 3.40f) * 100.0f / (4.18f - 3.40f) + 0.5f);
+          if (pct < 0) pct = 0;
+          if (pct > 100) pct = 100;
+          snprintf(batBuf, sizeof(batBuf), "Bat: %.2fV (%d%%)", g_batVoltage, pct);
+        }
         display.setCursor(68, 64); display.print(batBuf);
       }
       drawBadgePill(68, 80, tr("Mant Arr: Abrir", "Hold Up: Open"), COL_BLUE_DARK, COL_ACCENT);
